@@ -1,0 +1,21 @@
+{
+  "as_of_date": "2026-12-18",
+  "close": 806.37,
+  "regime": "UPTREND",
+  "trend_score": 3,
+  "rsi14": 54.7,
+  "weekly_rsi14": 49.8,
+  "sma200_ext_pct": 0.5,
+  "adx14": 20.3,
+  "structure_drivers": [
+    "Close > SMA50",
+    "Above Event-AVWAP",
+    "Outperforming SOXX (20d)"
+  ],
+  "active_top_warnings_5d": [
+    "MACD_Hist_Peak_Flip",
+    "Bollinger_PctB_Reentry",
+    "OBV_20d_Divergence"
+  ],
+  "active_bottom_signals_5d": []
+}
