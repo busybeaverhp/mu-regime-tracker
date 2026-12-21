@@ -1,14 +1,14 @@
-indicator,family,side,n_signals,n_pivots,precision_pct,recall_pct,f1_pct,lift_vs_random,fwd_5d_pct,fwd_10d_pct,fwd_20d_pct,directional_win_20d_pct,composite_score,oos_precision_pct,oos_win_20d_pct
-MACD_Hist_Peak_Flip,Momentum,TOP,102,77,39.2,50.6,44.2,2.06,0.58,1.04,4.95,44.1,33.13,41.7,44.4
-Bollinger_PctB_Reentry,Volatility,TOP,52,77,46.2,31.2,37.2,2.43,0.27,0.64,3.8,34.6,29.16,58.8,47.1
-OBV_20d_Divergence,Volume,TOP,116,77,31.9,46.8,37.9,1.68,0.49,2.37,4.88,37.9,28.11,31.7,34.1
-MU_vs_SOXX_RS_Divergence,MU-Cycle,TOP,55,77,32.7,22.1,26.4,1.72,0.39,0.51,-0.02,50.9,26.35,36.4,50.0
-RSI14_Price_Divergence,Momentum,TOP,96,77,27.1,32.5,29.5,1.42,0.82,2.13,2.98,37.5,23.9,31.0,44.8
-RVOL_Climax_Rejection,Volume,TOP,32,77,34.4,14.3,20.2,1.81,0.58,1.97,4.65,46.9,22.28,40.0,50.0
-ATR_EMA21_Stretch,Volatility,TOP,74,77,29.7,24.7,27.0,1.56,1.82,3.89,6.46,35.1,22.1,39.3,28.6
-Earnings_Gap_AVWAP_Flip,MU-Cycle,TOP,72,77,22.2,19.5,20.8,1.17,0.25,0.05,1.39,44.4,20.94,26.3,36.8
-ADX_Exhaustion_Combo,Regime,TOP,52,77,28.8,18.2,22.3,1.52,2.49,5.72,6.35,34.6,19.8,31.2,31.2
-RSI14_Raw_70_30,Momentum,TOP,68,77,17.6,15.6,16.6,0.93,2.41,3.83,6.51,42.6,17.32,25.0,35.0
-RSI14_Reversal_Hook,Momentum,TOP,40,77,25.0,13.0,17.1,1.31,1.24,5.01,7.31,30.0,15.88,36.4,36.4
-SMA200_Extension_Extreme,MU-Cycle,TOP,54,77,20.4,13.0,15.9,1.07,0.79,2.81,5.63,25.9,14.16,28.6,28.6
-Weekly_RSI_Rollover,MU-Cycle,TOP,45,77,20.0,11.7,14.8,1.05,2.16,3.51,6.45,24.4,13.19,30.0,30.0
+indicator,family,side,n_signals,n_pivots,precision_pct,recall_pct,f1_pct,lift_vs_random,fwd_5d_pct,fwd_10d_pct,fwd_20d_pct,directional_win_20d_pct,composite_score,oos_precision_pct,oos_win_20d_pct,live_role
+MACD_Hist_Peak_Flip,Momentum,TOP,102,77,39.2,50.6,44.2,2.06,0.58,1.04,4.95,44.1,33.13,41.7,44.4,CORE (w=1.00)
+Bollinger_PctB_Reentry,Volatility,TOP,52,77,46.2,31.2,37.2,2.43,0.27,0.64,3.8,34.6,29.16,58.8,47.1,CORE (w=1.50)
+OBV_20d_Divergence,Volume,TOP,116,77,31.9,46.8,37.9,1.68,0.49,2.37,4.88,37.9,28.11,31.7,34.1,CORE (w=0.75)
+MU_vs_SOXX_RS_Divergence,MU-Cycle,TOP,55,77,32.7,22.1,26.4,1.72,0.39,0.51,-0.02,50.9,26.35,36.4,50.0,CORE (w=1.50)
+RSI14_Price_Divergence,Momentum,TOP,96,77,27.1,32.5,29.5,1.42,0.82,2.13,2.98,37.5,23.9,31.0,44.8,PRUNED
+RVOL_Climax_Rejection,Volume,TOP,32,77,34.4,14.3,20.2,1.81,0.58,1.97,4.65,46.9,22.28,40.0,50.0,CORE (w=1.25)
+ATR_EMA21_Stretch,Volatility,TOP,74,77,29.7,24.7,27.0,1.56,1.82,3.89,6.46,35.1,22.1,39.3,28.6,PRUNED
+Earnings_Gap_AVWAP_Flip,MU-Cycle,TOP,72,77,22.2,19.5,20.8,1.17,0.25,0.05,1.39,44.4,20.94,26.3,36.8,PRUNED
+ADX_Exhaustion_Combo,Regime,TOP,52,77,28.8,18.2,22.3,1.52,2.49,5.72,6.35,34.6,19.8,31.2,31.2,PRUNED
+RSI14_Raw_70_30,Momentum,TOP,68,77,17.6,15.6,16.6,0.93,2.41,3.83,6.51,42.6,17.32,25.0,35.0,PRUNED
+RSI14_Reversal_Hook,Momentum,TOP,40,77,25.0,13.0,17.1,1.31,1.24,5.01,7.31,30.0,15.88,36.4,36.4,PRUNED
+SMA200_Extension_Extreme,MU-Cycle,TOP,54,77,20.4,13.0,15.9,1.07,0.79,2.81,5.63,25.9,14.16,28.6,28.6,PRUNED
+Weekly_RSI_Rollover,MU-Cycle,TOP,45,77,20.0,11.7,14.8,1.05,2.16,3.51,6.45,24.4,13.19,30.0,30.0,PRUNED

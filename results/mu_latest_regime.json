@@ -1,8 +1,11 @@
 {
   "as_of_date": "2026-12-18",
   "close": 806.37,
-  "regime": "UPTREND",
+  "regime": "NEUTRAL",
+  "base_structure_regime": "UPTREND",
   "trend_score": 3,
+  "top_pressure_5d": 3.25,
+  "bottom_pressure_5d": 0.0,
   "rsi14": 54.7,
   "weekly_rsi14": 49.8,
   "sma200_ext_pct": 0.5,
@@ -10,11 +13,12 @@
   "structure_drivers": [
     "Close > SMA50",
     "Above Event-AVWAP",
-    "Outperforming SOXX (20d)"
+    "Outperforming SOXX (20d)",
+    "Override: Top Cluster Digestion (wt=3.25, ADX=20.3)"
   ],
   "active_top_warnings_5d": [
-    "MACD_Hist_Peak_Flip",
     "Bollinger_PctB_Reentry",
+    "MACD_Hist_Peak_Flip",
     "OBV_20d_Divergence"
   ],
   "active_bottom_signals_5d": []
