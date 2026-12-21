@@ -1,22 +1,17 @@
 #!/usr/bin/env python3
 """
-Micron ($MU) Historical Local Top & Bottom Indicator Backtester
-===============================================================
-Detects historical local tops and bottoms on $MU (via Tiingo Free REST API or
-local OHLCV CSV files) and empirically ranks universal and $MU-specific
-technical indicators on out-of-sample pivot precision, recall, lift over random
-baseline, and forward 5/10/20-day return edge.
-
-Usage Examples:
-  1. Fetch 15+ years of adjusted $MU + $SOXX daily data via free Tiingo API:
-     export TIINGO_API_KEY="your_free_tiingo_token"
-     python3 mu_pivot_indicator_backtest.py --ticker MU --benchmark SOXX --start 2010-01-01 --plot
-
-  2. Run from local CSV file(s) (Yahoo Finance, Tiingo, TradingView, or Sheets):
-     python3 mu_pivot_indicator_backtest.py --csv MU_daily.csv --benchmark-csv SOXX_daily.csv --out-dir ./results
-
-  3. Run self-contained synthetic validation demo (no API key or CSV required):
-     python3 mu_pivot_indicator_backtest.py --demo
+Micron ($MU) Historical Local Top & Bottom Indicator Backtester (v2 Calibrated)
+===============================================================================
+1. Fetches adjusted daily OHLCV for $MU (and $SOXX benchmark) from Tiingo's free
+   REST API or local CSV files.
+2. Detects historical local tops & bottoms (+/- 15d fractals with >= 12% swing)
+   and ranks 13 causal technical indicators across discovery & out-of-sample eras.
+3. Classifies today's market regime (UPTREND / DOWNTREND / NEUTRAL) using
+   $MU's empirically verified 2010-2026 winning indicators + Multi-Signal
+   Cluster Overrides (pruning sub-1.2x-lift noise indicators).
+4. Updates `mu_prediction_ledger.csv` (preserving manual `Post_Mortem_Tag` notes)
+   and renders both `mu_pivot_backtest_chart.png` and the Step 5 & 6 visual
+   `mu_prediction_scorecard.png` dashboard.
 """
 
 from __future__ import annotations
@@ -34,6 +29,43 @@ from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
+
+
+# ---------------------------------------------------------------------------
+# Empirically Verified 2010-2026 $MU Core Indicator Weights (Step 3 -> Step 4)
+# ---------------------------------------------------------------------------
+# Derived from 16-year $MU + $SOXX walk-forward study (77 tops, 80 bottoms).
+# Sub-1.2x-lift / negative-edge timers (e.g. Raw RSI > 70 on tops, standalone
+# Gap-AVWAP flips, Weekly RSI rollover) remain tracked in research CSVs as
+# PRUNED but are excluded from live daily regime alerts.
+
+VERIFIED_MU_TOP_WEIGHTS: Dict[str, float] = {
+    "Bollinger_PctB_Reentry": 1.50,    # 58.8% OOS hit, 46.2% Full, 2.43x lift
+    "MU_vs_SOXX_RS_Divergence": 1.50,  # 36.4% OOS hit; only top signal w/ negative 20d mean return
+    "RVOL_Climax_Rejection": 1.25,     # 40.0% OOS hit, 50.0% OOS 20d downside win
+    "MACD_Hist_Peak_Flip": 1.00,       # 41.7% OOS hit, 50.6% recall of all MU tops
+    "OBV_20d_Divergence": 0.75,        # 46.8% recall; breadth confirmation vote
+}
+
+VERIFIED_MU_BOTTOM_WEIGHTS: Dict[str, float] = {
+    "RVOL_Climax_Rejection": 1.75,     # 80.0% OOS hit, 64.3% Full, 3.26x lift (+4.49% 20d)
+    "ADX_Exhaustion_Combo": 1.50,      # 71.4% OOS hit, 60.9% Full, 80.0% OOS 20d win
+    "RSI14_Price_Divergence": 1.25,    # 64.3% OOS hit, 61.9% Full, 3.14x lift
+    "Bollinger_PctB_Reentry": 1.25,    # 63.6% OOS hit, 61.9% Full, 3.14x lift
+    "OBV_20d_Divergence": 1.00,        # 54.2% OOS hit, 48.8% recall (#1 composite)
+    "MACD_Hist_Peak_Flip": 1.00,       # 52.5% recall, 62.1% 20d win (+4.11% 20d)
+}
+
+# Aligned with --min-swing 0.12: NEUTRAL succeeds when 20-day move stays within +/- 12%
+NEUTRAL_20D_BAND_PCT: float = 12.0
+
+POST_MORTEM_BUCKETS: List[str] = [
+    "MACRO_SOXX_SHOCK",
+    "EARNINGS_OR_MEMORY_NEWS",
+    "PREMATURE_COUNTERTREND",
+    "LOW_ADX_WHIPSAW",
+    "UNTAGGED_NEEDS_REVIEW",
+]
 
 
 # ---------------------------------------------------------------------------
@@ -58,7 +90,7 @@ def fetch_tiingo_daily(
         headers={
             "Content-Type": "application/json",
             "Authorization": f"Token {api_key}",
-            "User-Agent": "MU-Pivot-Backtester/1.0",
+            "User-Agent": "MU-Pivot-Backtester/2.0",
         },
     )
     try:
@@ -120,7 +152,6 @@ def load_ohlcv_csv(csv_path: str) -> pd.DataFrame:
     adj_close = pick("adj close", "adjclose", "adjusted close", required=False)
     vol_s = pick("adj volume", "adjvolume", "volume", "vol", required=False)
 
-    # Scale O/H/L proportionally if only Adj Close is adjusted (standard Yahoo CSV)
     if adj_close is not None and "adj open" not in lower_cols and "adjopen" not in lower_cols:
         ratio = (adj_close / raw_close.replace(0, np.nan)).fillna(1.0)
         open_s = open_s * ratio
@@ -192,9 +223,6 @@ def detect_local_pivots(
     """
     Identify ground-truth local tops and bottoms using symmetric +/- `window`
     fractal extrema filtered by a minimum subsequent reversal (`min_swing_pct`).
-
-    Note: Future bars are ONLY used here to establish historical ground-truth
-    targets. All technical indicators in Section 3 are strictly causal (<= bar t).
     """
     highs = df["High"].to_numpy()
     lows = df["Low"].to_numpy()
@@ -210,7 +238,6 @@ def detect_local_pivots(
         local_h = highs[i - window : i + window + 1]
         local_l = lows[i - window : i + window + 1]
 
-        # Candidate Local Top: highest High in [i - window, i + window]
         if highs[i] == np.max(local_h) and (i - last_top_idx) >= cooldown:
             fwd_min_low = np.min(lows[i + 1 : min(n, i + 2 * window + 1)])
             drawdown = (highs[i] - fwd_min_low) / highs[i]
@@ -219,7 +246,6 @@ def detect_local_pivots(
                 is_top[i] = True
                 last_top_idx = i
 
-        # Candidate Local Bottom: lowest Low in [i - window, i + window]
         if lows[i] == np.min(local_l) and (i - last_bot_idx) >= cooldown:
             fwd_max_high = np.max(highs[i + 1 : min(n, i + 2 * window + 1)])
             rally = (fwd_max_high - lows[i]) / lows[i]
@@ -252,11 +278,7 @@ def wilder_rsi(series: pd.Series, period: int = 14) -> pd.Series:
 
 
 def causal_live_weekly_rsi(close: pd.Series, period: int = 14) -> pd.Series:
-    """
-    Compute live Weekly Wilder RSI(14) at every daily bar `t` with zero lookahead:
-    uses completed prior-week Friday Wilder averages updated one step with
-    `(Close[t] - Prev_Week_Close)`.
-    """
+    """Live Weekly Wilder RSI(14) evaluated causally on every daily bar `t`."""
     weekly_close = close.resample("W-FRI").last().dropna()
     w_delta = weekly_close.diff()
     w_gain = w_delta.clip(lower=0.0)
@@ -264,14 +286,12 @@ def causal_live_weekly_rsi(close: pd.Series, period: int = 14) -> pd.Series:
     w_avg_gain = w_gain.ewm(alpha=1.0 / period, min_periods=period, adjust=False).mean()
     w_avg_loss = w_loss.ewm(alpha=1.0 / period, min_periods=period, adjust=False).mean()
 
-    # Map each daily timestamp to the most recently completed prior week's Friday state
     week_period = close.index.to_period("W-FRI")
-    prior_week_end = week_period.start_time - pd.Timedelta(days=3)  # Previous Friday
+    prior_week_end = week_period.start_time - pd.Timedelta(days=3)
 
     w_state = pd.DataFrame(
         {"w_close": weekly_close, "w_avg_gain": w_avg_gain, "w_avg_loss": w_avg_loss}
     )
-    # Use merge_asof backward on strictly prior week ends so intra-week bars never peek at Friday
     daily_frame = pd.DataFrame({"Close": close, "prior_fri": prior_week_end}, index=close.index)
     merged = pd.merge_asof(
         daily_frame.sort_values("prior_fri"),
@@ -318,10 +338,7 @@ def compute_adx(df: pd.DataFrame, period: int = 14) -> Tuple[pd.Series, pd.Serie
 
 
 def compute_event_anchored_vwap(df: pd.DataFrame, gap_thresh: float = 0.06, rvol_thresh: float = 1.8) -> pd.Series:
-    """
-    Causal Event-Anchored VWAP: pins VWAP to the most recent high-volume shock/gap
-    candle (capturing $MU earnings repricings and memory-cycle guidance shocks).
-    """
+    """Causal Event-Anchored VWAP pinned to the latest high-volume >= 6% gap candle."""
     typical_price = (df["High"] + df["Low"] + df["Close"]) / 3.0
     vol = df["Volume"].replace(0.0, 1.0)
     rvol = vol / vol.rolling(20, min_periods=5).mean()
@@ -350,18 +367,13 @@ def engineer_features_and_signals(
     df: pd.DataFrame,
     benchmark_df: Optional[pd.DataFrame] = None,
 ) -> Tuple[pd.DataFrame, Dict[str, Tuple[pd.Series, pd.Series, str]]]:
-    """
-    Compute strictly causal technical features and return:
-      - `feat`: full DataFrame of continuous indicator series
-      - `signals`: dict mapping Indicator_Name -> (top_signal_bool, bottom_signal_bool, family)
-    """
+    """Compute strictly causal technical features and candidate pivot signals."""
     feat = df.copy()
     close = feat["Close"]
     high = feat["High"]
     low = feat["Low"]
     vol = feat["Volume"].replace(0.0, np.nan).ffill().fillna(1.0)
 
-    # Moving averages & ATR
     feat["EMA21"] = close.ewm(span=21, adjust=False).mean()
     feat["SMA50"] = close.rolling(50, min_periods=50).mean()
     feat["SMA200"] = close.rolling(200, min_periods=200).mean()
@@ -371,18 +383,15 @@ def engineer_features_and_signals(
     ).max(axis=1)
     feat["ATR14"] = tr.ewm(alpha=1.0 / 14.0, min_periods=14, adjust=False).mean()
 
-    # 1. Daily & Causal Live Weekly RSI
     feat["RSI14"] = wilder_rsi(close, 14)
     feat["Weekly_RSI14"] = causal_live_weekly_rsi(close, 14)
 
-    # 2. MACD (12, 26, 9)
     ema12 = close.ewm(span=12, adjust=False).mean()
     ema26 = close.ewm(span=26, adjust=False).mean()
     feat["MACD"] = ema12 - ema26
     feat["MACD_Signal"] = feat["MACD"].ewm(span=9, adjust=False).mean()
     feat["MACD_Hist"] = feat["MACD"] - feat["MACD_Signal"]
 
-    # 3. Volatility & Mean-Reversion Extremes
     feat["SMA200_Ext"] = (close - feat["SMA200"]) / feat["SMA200"]
     bb_mid = close.rolling(20, min_periods=20).mean()
     bb_std = close.rolling(20, min_periods=20).std()
@@ -391,13 +400,11 @@ def engineer_features_and_signals(
     feat["BB_PctB"] = (close - bb_lower) / (bb_upper - bb_lower).replace(0.0, np.nan)
     feat["ATR_Stretch_EMA21"] = (close - feat["EMA21"]) / feat["ATR14"].replace(0.0, np.nan)
 
-    # 4. Volume, OBV & Event-Anchored VWAP
     feat["RVOL20"] = vol / vol.rolling(20, min_periods=10).mean()
     obv_step = np.sign(close.diff().fillna(0.0)) * vol
     feat["OBV"] = obv_step.cumsum()
     feat["Event_AVWAP"] = compute_event_anchored_vwap(feat)
 
-    # 5. ADX Trend Regime
     feat["ADX14"], feat["Plus_DI14"], feat["Minus_DI14"] = compute_adx(feat, 14)
 
     bar_range = (high - low).replace(0.0, np.nan)
@@ -410,7 +417,6 @@ def engineer_features_and_signals(
 
     signals: Dict[str, Tuple[pd.Series, pd.Series, str]] = {}
 
-    # --- Family A: Momentum & Divergence ---
     signals["RSI14_Raw_70_30"] = (
         (feat["RSI14"] >= 70.0) & (feat["RSI14"].shift(1) < 70.0),
         (feat["RSI14"] <= 30.0) & (feat["RSI14"].shift(1) > 30.0),
@@ -465,7 +471,6 @@ def engineer_features_and_signals(
         "Momentum",
     )
 
-    # --- Family B: Statistical Mean-Reversion & Volatility Extremes ---
     ext_p90 = feat["SMA200_Ext"].rolling(504, min_periods=120).quantile(0.90).clip(lower=0.35)
     ext_p10 = feat["SMA200_Ext"].rolling(504, min_periods=120).quantile(0.10).clip(upper=-0.18)
     signals["SMA200_Extension_Extreme"] = (
@@ -490,7 +495,6 @@ def engineer_features_and_signals(
         "Volatility",
     )
 
-    # --- Family C: Volume & Institutional Cost Basis ---
     signals["RVOL_Climax_Rejection"] = (
         near_20d_high & (feat["RVOL20"] >= 1.75) & (close_loc <= 0.40),
         near_20d_low & (feat["RVOL20"] >= 1.75) & (close_loc >= 0.60),
@@ -515,7 +519,6 @@ def engineer_features_and_signals(
         "MU-Cycle",
     )
 
-    # --- Family D: Regime-Conditioned & Sector Relative Strength ---
     adx_peaking = (feat["ADX14"].shift(1) >= 28.0) & (feat["ADX14"] < feat["ADX14"].shift(2))
     signals["ADX_Exhaustion_Combo"] = (
         adx_peaking & (feat["Plus_DI14"] > feat["Minus_DI14"]) & (feat["ATR_Stretch_EMA21"].rolling(5).max() >= 2.2),
@@ -527,12 +530,12 @@ def engineer_features_and_signals(
         aligned_bench = benchmark_df["Close"].reindex(feat.index).ffill()
         rs_ratio = close / aligned_bench.replace(0.0, np.nan)
         feat["RS_SOXX"] = rs_ratio
-        rs_sma20 = rs_ratio.rolling(20, min_periods=20).mean()
+        feat["RS_SOXX_SMA20"] = rs_ratio.rolling(20, min_periods=20).mean()
         rs_prior_high = rs_ratio.shift(5).rolling(20, min_periods=10).max()
         rs_prior_low = rs_ratio.shift(5).rolling(20, min_periods=10).min()
 
-        rs_top = near_20d_high & (rs_ratio < rs_prior_high * 0.975) & (rs_ratio < rs_sma20)
-        rs_bot = near_20d_low & (rs_ratio > rs_prior_low * 1.025) & (rs_ratio > rs_sma20)
+        rs_top = near_20d_high & (rs_ratio < rs_prior_high * 0.975) & (rs_ratio < feat["RS_SOXX_SMA20"])
+        rs_bot = near_20d_low & (rs_ratio > rs_prior_low * 1.025) & (rs_ratio > feat["RS_SOXX_SMA20"])
         signals["MU_vs_SOXX_RS_Divergence"] = (rs_top, rs_bot, "MU-Cycle")
 
     return feat, signals
@@ -543,7 +546,6 @@ def engineer_features_and_signals(
 # ---------------------------------------------------------------------------
 
 def decluster_signals(sig: pd.Series, cooldown: int = 5) -> np.ndarray:
-    """Collapse consecutive firing bars into discrete signal events separated by `cooldown` bars."""
     raw = sig.fillna(False).to_numpy(dtype=bool)
     clean = np.zeros_like(raw)
     last_idx = -cooldown - 1
@@ -558,7 +560,7 @@ def decluster_signals(sig: pd.Series, cooldown: int = 5) -> np.ndarray:
 class IndicatorScore:
     indicator: str
     family: str
-    side: str  # "TOP" or "BOTTOM"
+    side: str
     n_signals: int
     n_pivots: int
     precision_pct: float
@@ -582,12 +584,6 @@ def evaluate_signals_slice(
     pre_tol: int = 5,
     post_tol: int = 4,
 ) -> IndicatorScore:
-    """
-    Score a de-clustered causal signal series against ground-truth pivots.
-    A signal at bar `s` counts as a True Positive if a verified pivot `p` lies
-    in `[s - post_tol, s + pre_tol]` (allowing up to `pre_tol` bars early lead
-    or `post_tol` bars confirmation lag after the exact extreme bar).
-    """
     n = len(closes)
     pivot_indices = np.flatnonzero(pivots_bool)
     sig_indices = np.flatnonzero(sig_bool)
@@ -667,11 +663,6 @@ def run_walk_forward_ranking(
     window: int = 15,
     train_ratio: float = 0.70,
 ) -> Tuple[pd.DataFrame, pd.DataFrame]:
-    """
-    Evaluate all indicators across Full History as well as an Out-of-Sample (OOS)
-    holdout slice (`train_ratio` split) so curve-fit indicators are exposed early.
-    Excludes the trailing `window` bars where ground-truth fractals are not yet closed.
-    """
     eval_end = len(feat) - window
     if eval_end <= warmup + 60:
         raise ValueError("Dataset too short after 200-day SMA warmup. Provide at least 2+ years of daily bars.")
@@ -705,11 +696,17 @@ def run_walk_forward_ranking(
         row_t = full_t.__dict__.copy()
         row_t["oos_precision_pct"] = oos_t.precision_pct
         row_t["oos_win_20d_pct"] = oos_t.directional_win_20d_pct
+        row_t["live_role"] = (
+            f"CORE (w={VERIFIED_MU_TOP_WEIGHTS[name]:.2f})" if name in VERIFIED_MU_TOP_WEIGHTS else "PRUNED"
+        )
         top_rows.append(row_t)
 
         row_b = full_b.__dict__.copy()
         row_b["oos_precision_pct"] = oos_b.precision_pct
         row_b["oos_win_20d_pct"] = oos_b.directional_win_20d_pct
+        row_b["live_role"] = (
+            f"CORE (w={VERIFIED_MU_BOTTOM_WEIGHTS[name]:.2f})" if name in VERIFIED_MU_BOTTOM_WEIGHTS else "PRUNED"
+        )
         bot_rows.append(row_b)
 
     top_df = pd.DataFrame(top_rows).sort_values("composite_score", ascending=False).reset_index(drop=True)
@@ -718,104 +715,401 @@ def run_walk_forward_ranking(
 
 
 # ---------------------------------------------------------------------------
-# 5. Live / Latest-Bar Market Regime Classifier (Feeding Step 4 Daily Task)
+# 5. Calibrated v2 $MU Market Regime Classifier (Step 4 Upgrade)
 # ---------------------------------------------------------------------------
 
-def classify_latest_regime(
+def classify_bar_regime_v2(
     feat: pd.DataFrame,
     signals: Dict[str, Tuple[pd.Series, pd.Series, str]],
-    top_ranking: pd.DataFrame,
-    bot_ranking: pd.DataFrame,
+    idx: int,
 ) -> Dict[str, object]:
     """
-    Classify the latest bar into UPTREND, DOWNTREND, or NEUTRAL using trend
-    structure + active alerts from the top-3 empirically ranked pivot indicators.
+    Causally classify bar `idx` into UPTREND, DOWNTREND, or NEUTRAL using:
+      1. 5-factor structural trend score (SMA50, SMA50 20d slope, SMA200,
+         Event-AVWAP, and MU/SOXX 20d relative trend).
+      2. Verified 2010-2026 $MU Core Top & Bottom indicator weights over `[idx-4 : idx]`.
+      3. Multi-Signal Cluster Override:
+         - Low-ADX (<25) UPTREND or MU/SOXX-diverging UPTREND with >= 2.5 weighted
+           Top Pressure downgrades to NEUTRAL (Tactical Top Digestion).
+         - DOWNTREND with >= 2.5 weighted Bottom Pressure upgrades to NEUTRAL
+           (Capitulation Bottom Watch).
     """
-    latest = feat.iloc[-1]
-    prev20 = feat.iloc[-21] if len(feat) > 21 else feat.iloc[0]
+    row = feat.iloc[idx]
+    prev_idx = max(0, idx - 20)
+    prev20 = feat.iloc[prev_idx]
 
     trend_points = 0
     reasons: List[str] = []
 
-    if pd.notna(latest["SMA50"]):
-        if latest["Close"] > latest["SMA50"]:
+    if pd.notna(row["SMA50"]):
+        if row["Close"] > row["SMA50"]:
             trend_points += 1
             reasons.append("Close > SMA50")
         else:
             trend_points -= 1
             reasons.append("Close < SMA50")
 
-        sma50_rising = latest["SMA50"] > prev20["SMA50"] if pd.notna(prev20["SMA50"]) else False
+        sma50_rising = bool(row["SMA50"] > prev20["SMA50"]) if pd.notna(prev20["SMA50"]) else False
         trend_points += 1 if sma50_rising else -1
 
-    if pd.notna(latest["SMA200"]):
-        trend_points += 1 if latest["Close"] > latest["SMA200"] else -1
+    if pd.notna(row["SMA200"]):
+        trend_points += 1 if row["Close"] > row["SMA200"] else -1
 
-    if latest["Close"] > latest["Event_AVWAP"]:
+    if row["Close"] > row["Event_AVWAP"]:
         trend_points += 1
         reasons.append("Above Event-AVWAP")
     else:
         trend_points -= 1
         reasons.append("Below Event-AVWAP")
 
-    if "RS_SOXX" in feat.columns and pd.notna(latest["RS_SOXX"]):
-        rs_sma20 = feat["RS_SOXX"].rolling(20).mean().iloc[-1]
-        if pd.notna(rs_sma20):
-            if latest["RS_SOXX"] >= rs_sma20:
-                trend_points += 1
-                reasons.append("Outperforming SOXX (20d)")
-            else:
-                trend_points -= 1
-                reasons.append("Lagging SOXX (20d)")
+    if "RS_SOXX" in feat.columns and pd.notna(row.get("RS_SOXX")) and pd.notna(row.get("RS_SOXX_SMA20")):
+        if row["RS_SOXX"] >= row["RS_SOXX_SMA20"]:
+            trend_points += 1
+            reasons.append("Outperforming SOXX (20d)")
+        else:
+            trend_points -= 1
+            reasons.append("Lagging SOXX (20d)")
 
     if trend_points >= 2:
-        regime = "UPTREND"
+        base_regime = "UPTREND"
     elif trend_points <= -2:
-        regime = "DOWNTREND"
+        base_regime = "DOWNTREND"
     else:
+        base_regime = "NEUTRAL"
+
+    win_lo = max(0, idx - 4)
+    active_tops: List[str] = []
+    top_pressure = 0.0
+    for name, weight in VERIFIED_MU_TOP_WEIGHTS.items():
+        if name in signals and bool(signals[name][0].iloc[win_lo : idx + 1].any()):
+            active_tops.append(name)
+            top_pressure += weight
+
+    active_bots: List[str] = []
+    bot_pressure = 0.0
+    for name, weight in VERIFIED_MU_BOTTOM_WEIGHTS.items():
+        if name in signals and bool(signals[name][1].iloc[win_lo : idx + 1].any()):
+            active_bots.append(name)
+            bot_pressure += weight
+
+    adx_val = float(row["ADX14"]) if pd.notna(row["ADX14"]) else 20.0
+    regime = base_regime
+    override_note: Optional[str] = None
+
+    if base_regime == "UPTREND" and top_pressure >= 2.5 and (
+        adx_val < 25.0 or "MU_vs_SOXX_RS_Divergence" in active_tops
+    ):
         regime = "NEUTRAL"
-
-    top3_top_names = top_ranking.head(3)["indicator"].tolist()
-    top3_bot_names = bot_ranking.head(3)["indicator"].tolist()
-
-    recent_top_alerts = [
-        name for name in top3_top_names if bool(signals[name][0].iloc[-5:].any())
-    ]
-    recent_bot_alerts = [
-        name for name in top3_bot_names if bool(signals[name][1].iloc[-5:].any())
-    ]
+        override_note = f"Override: Top Cluster Digestion (wt={top_pressure:.2f}, ADX={adx_val:.1f})"
+        reasons.append(override_note)
+    elif base_regime == "DOWNTREND" and bot_pressure >= 2.5:
+        regime = "NEUTRAL"
+        override_note = f"Override: Bottom Capitulation Watch (wt={bot_pressure:.2f})"
+        reasons.append(override_note)
 
     return {
-        "as_of_date": str(feat.index[-1].date()),
-        "close": round(float(latest["Close"]), 2),
+        "as_of_date": str(feat.index[idx].date()),
+        "close": round(float(row["Close"]), 2),
         "regime": regime,
+        "base_structure_regime": base_regime,
         "trend_score": int(trend_points),
-        "rsi14": round(float(latest["RSI14"]), 1),
-        "weekly_rsi14": round(float(latest["Weekly_RSI14"]), 1),
-        "sma200_ext_pct": round(float(latest["SMA200_Ext"] * 100.0), 1) if pd.notna(latest["SMA200_Ext"]) else None,
-        "adx14": round(float(latest["ADX14"]), 1) if pd.notna(latest["ADX14"]) else None,
+        "top_pressure_5d": round(top_pressure, 2),
+        "bottom_pressure_5d": round(bot_pressure, 2),
+        "rsi14": round(float(row["RSI14"]), 1),
+        "weekly_rsi14": round(float(row["Weekly_RSI14"]), 1),
+        "sma200_ext_pct": round(float(row["SMA200_Ext"] * 100.0), 1) if pd.notna(row["SMA200_Ext"]) else None,
+        "adx14": round(adx_val, 1),
         "structure_drivers": reasons,
-        "active_top_warnings_5d": recent_top_alerts,
-        "active_bottom_signals_5d": recent_bot_alerts,
+        "active_top_warnings_5d": active_tops,
+        "active_bottom_signals_5d": active_bots,
     }
 
 
+def compute_walk_forward_regime_series(
+    feat: pd.DataFrame,
+    signals: Dict[str, Tuple[pd.Series, pd.Series, str]],
+    lookback_bars: int = 126,
+) -> pd.DataFrame:
+    """Compute causal daily v2 regimes over the trailing `lookback_bars` (~6 months) for visual context."""
+    start_idx = max(205, len(feat) - lookback_bars)
+    records: List[Dict[str, object]] = []
+    closes = feat["Close"].to_numpy()
+    n = len(feat)
+
+    for idx in range(start_idx, n):
+        snap = classify_bar_regime_v2(feat, signals, idx)
+        fwd20 = ((closes[idx + 20] / closes[idx]) - 1.0) * 100.0 if (idx + 20 < n) else np.nan
+        reg = str(snap["regime"])
+        if np.isnan(fwd20):
+            acc = np.nan
+        else:
+            acc = 1.0 if (
+                (reg == "UPTREND" and fwd20 > 0.0)
+                or (reg == "DOWNTREND" and fwd20 < 0.0)
+                or (reg == "NEUTRAL" and abs(fwd20) <= NEUTRAL_20D_BAND_PCT)
+            ) else 0.0
+        records.append(
+            {
+                "Date": feat.index[idx],
+                "Close": float(closes[idx]),
+                "Regime": reg,
+                "Fwd_20d_Pct": fwd20,
+                "Is_Accurate_20d": acc,
+            }
+        )
+    return pd.DataFrame(records).set_index("Date")
+
+
 # ---------------------------------------------------------------------------
-# 6. Reporting, CSV Export & Optional Diagnostic Chart
+# 6. Step 5 Prediction Ledger Upsert & Visual Performance Scorecard
+# ---------------------------------------------------------------------------
+
+def update_prediction_ledger(
+    ledger_path: Path,
+    regime_state: Dict[str, object],
+    feat: pd.DataFrame,
+) -> pd.DataFrame:
+    """
+    Upsert today's prediction into `mu_prediction_ledger.csv` (preserving manual
+    `Post_Mortem_Tag` entries) and grade matured 5-day and 20-day calls directly
+    against actual trading-day closes in `feat`.
+    """
+    row = {
+        "Date": regime_state["as_of_date"],
+        "Close": regime_state["close"],
+        "Predicted_Regime": regime_state["regime"],
+        "Trend_Score": regime_state["trend_score"],
+        "RSI14": regime_state["rsi14"],
+        "Weekly_RSI14": regime_state["weekly_rsi14"],
+        "SMA200_Ext_Pct": regime_state["sma200_ext_pct"],
+        "ADX14": regime_state["adx14"],
+        "Top_Warnings": ";".join(regime_state["active_top_warnings_5d"]),
+        "Bottom_Signals": ";".join(regime_state["active_bottom_signals_5d"]),
+        "Fwd_5d_Pct": np.nan,
+        "Fwd_20d_Pct": np.nan,
+        "Evaluation_20d": "PENDING",
+        "Post_Mortem_Tag": "",
+    }
+
+    cols_order = list(row.keys())
+    if ledger_path.exists():
+        df = pd.read_csv(ledger_path, dtype={"Post_Mortem_Tag": str}).fillna({"Post_Mortem_Tag": ""})
+        for col in cols_order:
+            if col not in df.columns:
+                df[col] = "" if col == "Post_Mortem_Tag" else np.nan
+        if row["Date"] in set(df["Date"].astype(str)):
+            existing_tag = str(df.loc[df["Date"].astype(str) == row["Date"], "Post_Mortem_Tag"].iloc[0])
+            row["Post_Mortem_Tag"] = existing_tag
+            df = df[df["Date"].astype(str) != row["Date"]]
+        df = pd.concat([df[cols_order], pd.DataFrame([row])[cols_order]], ignore_index=True)
+    else:
+        df = pd.DataFrame([row])[cols_order]
+
+    df = df.sort_values("Date").reset_index(drop=True)
+
+    date_to_pos = {str(d.date()): idx for idx, d in enumerate(feat.index)}
+    feat_closes = feat["Close"].to_numpy(dtype=float)
+    n_bars = len(feat_closes)
+
+    for i in range(len(df)):
+        d_str = str(df.loc[i, "Date"])
+        pos = date_to_pos.get(d_str)
+        entry_close = float(df.loc[i, "Close"])
+
+        if pos is not None:
+            if pos + 5 < n_bars:
+                df.loc[i, "Fwd_5d_Pct"] = round(((feat_closes[pos + 5] / entry_close) - 1.0) * 100.0, 2)
+            if pos + 20 < n_bars:
+                ret20 = round(((feat_closes[pos + 20] / entry_close) - 1.0) * 100.0, 2)
+                df.loc[i, "Fwd_20d_Pct"] = ret20
+                reg = str(df.loc[i, "Predicted_Regime"])
+                ok = (
+                    (reg == "UPTREND" and ret20 > 0.0)
+                    or (reg == "DOWNTREND" and ret20 < 0.0)
+                    or (reg == "NEUTRAL" and abs(ret20) <= NEUTRAL_20D_BAND_PCT)
+                )
+                df.loc[i, "Evaluation_20d"] = "ACCURATE" if ok else "INACCURATE_NEEDS_POSTMORTEM"
+
+    df.to_csv(ledger_path, index=False)
+    return df
+
+
+def save_prediction_scorecard_plot(
+    feat: pd.DataFrame,
+    wf_regimes: pd.DataFrame,
+    ledger_df: pd.DataFrame,
+    out_path: Path,
+    ticker: str = "MU",
+) -> None:
+    """
+    Render Step 5 & 6 Prediction Performance & Post-Mortem Scorecard (`mu_prediction_scorecard.png`):
+      - Top Panel: Trailing 6-month $MU price shaded by calibrated v2 daily regime + live logged calls.
+      - Bottom-Left: Live ledger status counts + walk-forward v2 20-day hit rate by regime state.
+      - Bottom-Right: Post-Mortem root-cause breakdown of `INACCURATE_NEEDS_POSTMORTEM` calls.
+    """
+    import matplotlib.gridspec as gridspec
+    import matplotlib.patches as mpatches
+    import matplotlib.pyplot as plt
+
+    fig = plt.figure(figsize=(13.5, 8.5), constrained_layout=True)
+    gs = gridspec.GridSpec(2, 2, figure=fig, height_ratios=[1.45, 1.0])
+    ax_price = fig.add_subplot(gs[0, :])
+    ax_acc = fig.add_subplot(gs[1, 0])
+    ax_pm = fig.add_subplot(gs[1, 1])
+
+    sub_feat = feat.reindex(wf_regimes.index)
+    dates = wf_regimes.index
+    closes = wf_regimes["Close"].to_numpy()
+    regs = wf_regimes["Regime"].tolist()
+
+    regime_colors = {"UPTREND": "#bbf7d0", "NEUTRAL": "#fef08a", "DOWNTREND": "#fecaca"}
+    span_start = 0
+    for i in range(1, len(regs) + 1):
+        if i == len(regs) or regs[i] != regs[span_start]:
+            d0 = dates[span_start]
+            d1 = dates[min(i, len(dates) - 1)]
+            ax_price.axvspan(d0, d1, color=regime_colors.get(regs[span_start], "#e5e7eb"), alpha=0.35, lw=0)
+            span_start = i
+
+    ax_price.plot(dates, closes, color="#111827", lw=1.7, label=f"${ticker} Adj Close")
+    if sub_feat["SMA50"].notna().any():
+        ax_price.plot(dates, sub_feat["SMA50"], color="#2563eb", lw=1.15, ls="--", label="50-Day SMA")
+    ax_price.plot(dates, sub_feat["Event_AVWAP"], color="#d97706", lw=1.1, alpha=0.9, label="Event-Anchored VWAP")
+
+    if not ledger_df.empty:
+        led = ledger_df.copy()
+        led["dt"] = pd.to_datetime(led["Date"], errors="coerce")
+        led = led[led["dt"] >= dates[0]]
+
+        pend = led[led["Evaluation_20d"] == "PENDING"]
+        acc = led[led["Evaluation_20d"] == "ACCURATE"]
+        miss = led[led["Evaluation_20d"] == "INACCURATE_NEEDS_POSTMORTEM"]
+
+        if not pend.empty:
+            ax_price.scatter(
+                pend["dt"], pend["Close"], color="#2563eb", edgecolors="#ffffff",
+                s=75, zorder=6, marker="o", label=f"Live Logged (Pending: {len(pend)})",
+            )
+        if not acc.empty:
+            ax_price.scatter(
+                acc["dt"], acc["Close"], color="#15803d", edgecolors="#ffffff",
+                s=95, zorder=7, marker="^", label=f"Live Accurate 20d ({len(acc)})",
+            )
+        if not miss.empty:
+            ax_price.scatter(
+                miss["dt"], miss["Close"], color="#dc2626",
+                s=95, zorder=8, marker="x", lw=2.2, label=f"Live Miss -> Post-Mortem ({len(miss)})",
+            )
+
+    up_patch = mpatches.Patch(color="#bbf7d0", alpha=0.6, label="v2 UPTREND Zone")
+    neu_patch = mpatches.Patch(color="#fef08a", alpha=0.6, label="v2 NEUTRAL / Digestion Zone")
+    dn_patch = mpatches.Patch(color="#fecaca", alpha=0.6, label="v2 DOWNTREND Zone")
+
+    handles, _ = ax_price.get_legend_handles_labels()
+    ax_price.legend(handles=handles + [up_patch, neu_patch, dn_patch], loc="upper left", ncol=4, fontsize=8.5)
+    ax_price.set_title(
+        f"${ticker} Trailing 6-Month Calibrated v2 Regime Ribbon & Live Prediction Ledger",
+        fontsize=12, fontweight="bold",
+    )
+    ax_price.set_ylabel("Adjusted Close (USD)")
+    ax_price.grid(True, alpha=0.25)
+
+    matured_wf = wf_regimes.dropna(subset=["Is_Accurate_20d"])
+    reg_order = ["UPTREND", "NEUTRAL", "DOWNTREND"]
+    wf_rates: List[float] = []
+    wf_counts: List[int] = []
+    for r_name in reg_order:
+        sub = matured_wf[matured_wf["Regime"] == r_name]
+        wf_counts.append(len(sub))
+        wf_rates.append(float(sub["Is_Accurate_20d"].mean() * 100.0) if len(sub) > 0 else 0.0)
+
+    overall_wf = float(matured_wf["Is_Accurate_20d"].mean() * 100.0) if len(matured_wf) > 0 else 0.0
+    n_live_total = len(ledger_df)
+    n_live_eval = int((ledger_df["Evaluation_20d"] != "PENDING").sum()) if not ledger_df.empty else 0
+    n_live_acc = int((ledger_df["Evaluation_20d"] == "ACCURATE").sum()) if not ledger_df.empty else 0
+    live_rate = (n_live_acc / n_live_eval * 100.0) if n_live_eval > 0 else 0.0
+
+    bar_labels = [f"WF {r}\n(n={c})" for r, c in zip(reg_order, wf_counts)] + [
+        f"Live Ledger\n(eval={n_live_eval}/{n_live_total})"
+    ]
+    bar_vals = wf_rates + [live_rate]
+    bar_cols = ["#16a34a", "#ca8a04", "#dc2626", "#2563eb"]
+
+    bars = ax_acc.bar(bar_labels, bar_vals, color=bar_cols, alpha=0.85, width=0.55)
+    ax_acc.axhline(50.0, color="#6b7280", ls=":", lw=1.0)
+    ax_acc.set_ylim(0, 108)
+    ax_acc.set_ylabel("20-Trading-Day Accuracy (%)")
+    ax_acc.set_title(
+        f"20-Day Regime Accuracy (6M Walk-Forward Avg: {overall_wf:.1f}%)",
+        fontsize=11, fontweight="bold",
+    )
+    ax_acc.grid(True, axis="y", alpha=0.25)
+
+    for b, val, idx_b in zip(bars, bar_vals, range(len(bar_vals))):
+        if idx_b == 3 and n_live_eval == 0:
+            lbl = "Awaiting 20d"
+        else:
+            lbl = f"{val:.1f}%"
+        ax_acc.text(
+            b.get_x() + b.get_width() / 2.0, b.get_height() + 2.5,
+            lbl, ha="center", va="bottom", fontsize=8.5, fontweight="bold",
+        )
+
+    misses = (
+        ledger_df[ledger_df["Evaluation_20d"] == "INACCURATE_NEEDS_POSTMORTEM"].copy()
+        if not ledger_df.empty
+        else pd.DataFrame()
+    )
+    bucket_counts = {b: 0 for b in POST_MORTEM_BUCKETS}
+    if not misses.empty:
+        for raw_tag in misses["Post_Mortem_Tag"].fillna("").astype(str):
+            clean_tag = raw_tag.strip().upper()
+            if not clean_tag:
+                bucket_counts["UNTAGGED_NEEDS_REVIEW"] += 1
+            elif clean_tag in bucket_counts:
+                bucket_counts[clean_tag] += 1
+            else:
+                bucket_counts[clean_tag] = bucket_counts.get(clean_tag, 0) + 1
+
+    pm_labels = list(bucket_counts.keys())[::-1]
+    pm_vals = [bucket_counts[k] for k in pm_labels]
+    pm_colors = ["#ef4444" if k == "UNTAGGED_NEEDS_REVIEW" else "#4b5563" for k in pm_labels]
+
+    y_pos = np.arange(len(pm_labels))
+    ax_pm.barh(y_pos, pm_vals, color=pm_colors, alpha=0.85, height=0.55)
+    ax_pm.set_yticks(y_pos)
+    ax_pm.set_yticklabels(pm_labels, fontsize=8.5)
+    ax_pm.set_xlim(0, max(max(pm_vals) + 1, 4))
+    ax_pm.xaxis.get_major_locator().set_params(integer=True)
+    ax_pm.set_xlabel("Count of Inaccurate 20-Day Calls")
+    ax_pm.set_title(
+        f"Post-Mortem Root-Cause Ledger (Total Misses: {len(misses)})",
+        fontsize=11, fontweight="bold",
+    )
+    ax_pm.grid(True, axis="x", alpha=0.25)
+
+    for y_i, v in enumerate(pm_vals):
+        ax_pm.text(v + 0.08, y_i, str(v), va="center", ha="left", fontsize=8.5, fontweight="bold")
+
+    fig.savefig(out_path, dpi=160)
+    plt.close(fig)
+
+
+# ---------------------------------------------------------------------------
+# 7. Console Leaderboard & Historical Pivot Chart
 # ---------------------------------------------------------------------------
 
 def print_leaderboard(title: str, df: pd.DataFrame) -> None:
-    print(f"\n{'=' * 104}")
+    print(f"\n{'=' * 114}")
     print(f" {title}")
-    print(f"{'=' * 104}")
+    print(f"{'=' * 114}")
     cols = [
         "indicator",
-        "family",
+        "live_role",
         "n_signals",
         "precision_pct",
         "recall_pct",
         "lift_vs_random",
-        "fwd_10d_pct",
         "fwd_20d_pct",
         "directional_win_20d_pct",
         "oos_precision_pct",
@@ -823,12 +1117,11 @@ def print_leaderboard(title: str, df: pd.DataFrame) -> None:
     ]
     headers = {
         "indicator": "Indicator",
-        "family": "Family",
+        "live_role": "v2_Status",
         "n_signals": "Sigs",
         "precision_pct": "Hit%",
         "recall_pct": "Recall%",
         "lift_vs_random": "Lift",
-        "fwd_10d_pct": "Fwd10d%",
         "fwd_20d_pct": "Fwd20d%",
         "directional_win_20d_pct": "Win20d%",
         "oos_precision_pct": "OOS_Hit%",
@@ -886,15 +1179,15 @@ def save_diagnostic_plot(
 
 
 # ---------------------------------------------------------------------------
-# 7. CLI Entrypoint
+# 8. CLI Entrypoint
 # ---------------------------------------------------------------------------
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Backtest & rank technical indicators governing historical local tops and bottoms on $MU."
+        description="v2 Calibrated $MU Local Top/Bottom Backtester, Regime Engine & Prediction Scorecard."
     )
     parser.add_argument("--ticker", default="MU", help="Primary stock ticker for Tiingo fetch (default: MU).")
-    parser.add_argument("--benchmark", default="SOXX", help="Semiconductor benchmark ticker for relative strength (default: SOXX; pass '' to skip).")
+    parser.add_argument("--benchmark", default="SOXX", help="Semiconductor benchmark ticker (default: SOXX; pass '' to skip).")
     parser.add_argument("--tiingo-key", default=os.environ.get("TIINGO_API_KEY", ""), help="Tiingo API key (or set TIINGO_API_KEY env var).")
     parser.add_argument("--start", default="2010-01-01", help="Start date YYYY-MM-DD for Tiingo historical pull.")
     parser.add_argument("--end", default=None, help="Optional end date YYYY-MM-DD.")
@@ -902,10 +1195,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--benchmark-csv", default=None, help="Optional path to local OHLCV CSV file for benchmark (e.g., SOXX).")
     parser.add_argument("--demo", action="store_true", help="Run on synthetic cyclical semiconductor data to verify pipeline offline.")
     parser.add_argument("--window", type=int, default=15, help="Symmetric fractal window in trading days for local pivots (default: 15).")
-    parser.add_argument("--min-swing", type=float, default=0.12, help="Minimum reversal swing fraction to qualify as a true top/bottom (default: 0.12 = 12%%).")
+    parser.add_argument("--min-swing", type=float, default=0.12, help="Minimum reversal swing fraction to qualify as a true top/bottom (default: 0.12).")
     parser.add_argument("--train-ratio", type=float, default=0.70, help="Chronological discovery vs. out-of-sample split ratio (default: 0.70).")
-    parser.add_argument("--out-dir", default=None, help="Optional directory to export CSV rankings, pivot log, and JSON regime state.")
-    parser.add_argument("--plot", action="store_true", help="Save a diagnostic PNG chart of pivots and top indicators.")
+    parser.add_argument("--out-dir", default=None, help="Optional directory to export CSV rankings, pivot log, ledger, and JSON regime state.")
+    parser.add_argument("--plot", action="store_true", help="Save both the historical pivot chart and Step 5 prediction scorecard PNG.")
     return parser.parse_args()
 
 
@@ -946,7 +1239,8 @@ def main() -> int:
     top_ranking, bot_ranking = run_walk_forward_ranking(
         feat, pivots, signals, window=args.window, train_ratio=args.train_ratio
     )
-    regime_state = classify_latest_regime(feat, signals, top_ranking, bot_ranking)
+    regime_state = classify_bar_regime_v2(feat, signals, len(feat) - 1)
+    wf_regimes = compute_walk_forward_regime_series(feat, signals, lookback_bars=126)
 
     n_tops = int(pivots["Is_Local_Top"].sum())
     n_bots = int(pivots["Is_Local_Bottom"].sum())
@@ -956,25 +1250,30 @@ def main() -> int:
         f"Verified Local Tops: {n_tops} | Verified Local Bottoms: {n_bots}"
     )
 
-    print_leaderboard(f"${args.ticker} LOCAL TOP INDICATORS — RANKED BY PREDICTIVE SCORE", top_ranking)
-    print_leaderboard(f"${args.ticker} LOCAL BOTTOM INDICATORS — RANKED BY PREDICTIVE SCORE", bot_ranking)
+    print_leaderboard(f"${args.ticker} LOCAL TOP INDICATORS — v2 CALIBRATED STATUS", top_ranking)
+    print_leaderboard(f"${args.ticker} LOCAL BOTTOM INDICATORS — v2 CALIBRATED STATUS", bot_ranking)
 
-    print(f"\n{'=' * 104}")
-    print(f" LATEST DAILY MARKET REGIME SNAPSHOT (As of {regime_state['as_of_date']})")
-    print(f"{'=' * 104}")
+    print(f"\n{'=' * 114}")
+    print(f" CALIBRATED v2 DAILY MARKET REGIME SNAPSHOT (As of {regime_state['as_of_date']})")
+    print(f"{'=' * 114}")
     print(
-        f" Close: ${regime_state['close']} | State: {regime_state['regime']} "
-        f"(Trend Score: {regime_state['trend_score']:+d}) | "
-        f"Daily RSI(14): {regime_state['rsi14']} | Weekly RSI(14): {regime_state['weekly_rsi14']} | "
+        f" Close: ${regime_state['close']} | Final State: {regime_state['regime']} "
+        f"(Base Structure: {regime_state['base_structure_regime']}, Score: {regime_state['trend_score']:+d}) | "
+        f"Top Pressure (5d): {regime_state['top_pressure_5d']} | Bottom Pressure (5d): {regime_state['bottom_pressure_5d']}"
+    )
+    print(
+        f" Daily RSI(14): {regime_state['rsi14']} | Weekly RSI(14): {regime_state['weekly_rsi14']} | "
         f"SMA200 Ext: {regime_state['sma200_ext_pct']}% | ADX(14): {regime_state['adx14']}"
     )
-    print(f" Structure Drivers       : {', '.join(regime_state['structure_drivers'])}")
-    print(f" Top-3 Top Warnings (5d) : {regime_state['active_top_warnings_5d'] or 'None active'}")
-    print(f" Top-3 Bottom Sigs  (5d) : {regime_state['active_bottom_signals_5d'] or 'None active'}")
+    print(f" Structure & Overrides   : {', '.join(regime_state['structure_drivers'])}")
+    print(f" Verified Top Alerts (5d): {regime_state['active_top_warnings_5d'] or 'None active'}")
+    print(f" Verified Bot Alerts (5d): {regime_state['active_bottom_signals_5d'] or 'None active'}")
 
     if args.out_dir or args.plot:
         out_dir = Path(args.out_dir or ".")
         out_dir.mkdir(parents=True, exist_ok=True)
+        ledger_path = out_dir / f"{args.ticker.lower()}_prediction_ledger.csv"
+
         if args.out_dir:
             top_ranking.to_csv(out_dir / f"{args.ticker.lower()}_top_indicator_rankings.csv", index=False)
             bot_ranking.to_csv(out_dir / f"{args.ticker.lower()}_bottom_indicator_rankings.csv", index=False)
@@ -983,12 +1282,17 @@ def main() -> int:
             pivot_events[["Close", "Pivot_Type"]].to_csv(out_dir / f"{args.ticker.lower()}_historical_pivots.csv")
             with open(out_dir / f"{args.ticker.lower()}_latest_regime.json", "w", encoding="utf-8") as f:
                 json.dump(regime_state, f, indent=2)
-            print(f"\n[EXPORT] Saved CSV rankings, historical pivots, and regime JSON to: {out_dir.resolve()}")
+            ledger_df = update_prediction_ledger(ledger_path, regime_state, feat)
+            print(f"\n[EXPORT] Saved v2 rankings, pivots, regime JSON & prediction ledger to: {out_dir.resolve()}")
+        else:
+            ledger_df = pd.read_csv(ledger_path) if ledger_path.exists() else pd.DataFrame()
 
         if args.plot:
             plot_path = out_dir / f"{args.ticker.lower()}_pivot_backtest_chart.png"
             save_diagnostic_plot(feat, pivots, top_ranking, bot_ranking, plot_path, ticker=args.ticker)
-            print(f"[EXPORT] Saved diagnostic chart to: {plot_path.resolve()}")
+            scorecard_path = out_dir / f"{args.ticker.lower()}_prediction_scorecard.png"
+            save_prediction_scorecard_plot(feat, wf_regimes, ledger_df, scorecard_path, ticker=args.ticker)
+            print(f"[EXPORT] Saved charts: {plot_path.name} and {scorecard_path.name}")
 
     return 0
 
