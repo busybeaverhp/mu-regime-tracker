@@ -24,7 +24,7 @@ jobs:
       - name: Install data & charting libraries
         run: pip install pandas numpy matplotlib
 
-      - name: Run MU pivot backtest & daily regime classifier
+      - name: Run MU v2.1 backtest, regime ledger & scorecard
         env:
           TIINGO_API_KEY: ${{ secrets.TIINGO_API_KEY }}
         run: |
@@ -35,64 +35,7 @@ jobs:
             --out-dir ./results \
             --plot
 
-      - name: Append daily call & auto-grade 20-day prediction ledger
-        run: |
-          python3 - << 'EOF'
-          import json
-          from pathlib import Path
-          import pandas as pd
-
-          res_dir = Path("results")
-          snap = json.loads((res_dir / "mu_latest_regime.json").read_text())
-          ledger_path = res_dir / "mu_prediction_ledger.csv"
-
-          row = {
-              "Date": snap["as_of_date"],
-              "Close": snap["close"],
-              "Predicted_Regime": snap["regime"],
-              "Trend_Score": snap["trend_score"],
-              "RSI14": snap["rsi14"],
-              "Weekly_RSI14": snap["weekly_rsi14"],
-              "SMA200_Ext_Pct": snap["sma200_ext_pct"],
-              "ADX14": snap["adx14"],
-              "Top_Warnings": ";".join(snap["active_top_warnings_5d"]),
-              "Bottom_Signals": ";".join(snap["active_bottom_signals_5d"]),
-              "Fwd_5d_Pct": None,
-              "Fwd_20d_Pct": None,
-              "Evaluation_20d": "PENDING",
-              "Post_Mortem_Tag": "",
-          }
-
-          if ledger_path.exists():
-              df = pd.read_csv(ledger_path, dtype={"Post_Mortem_Tag": str}).fillna({"Post_Mortem_Tag": ""})
-              if row["Date"] in set(df["Date"]):
-                  row["Post_Mortem_Tag"] = df.loc[df["Date"] == row["Date"], "Post_Mortem_Tag"].iloc[0]
-                  df = df[df["Date"] != row["Date"]]
-              df = pd.concat([df, pd.DataFrame([row])], ignore_index=True)
-          else:
-              df = pd.DataFrame([row])
-
-          df = df.sort_values("Date").reset_index(drop=True)
-          closes = df["Close"].to_numpy(dtype=float)
-          n = len(df)
-          for i in range(n):
-              if i + 5 < n:
-                  df.loc[i, "Fwd_5d_Pct"] = round(((closes[i + 5] / closes[i]) - 1.0) * 100.0, 2)
-              if i + 20 < n:
-                  ret20 = round(((closes[i + 20] / closes[i]) - 1.0) * 100.0, 2)
-                  df.loc[i, "Fwd_20d_Pct"] = ret20
-                  reg = df.loc[i, "Predicted_Regime"]
-                  ok = (
-                      (reg == "UPTREND" and ret20 > 0.0)
-                      or (reg == "DOWNTREND" and ret20 < 0.0)
-                      or (reg == "NEUTRAL" and abs(ret20) <= 6.0)
-                  )
-                  df.loc[i, "Evaluation_20d"] = "ACCURATE" if ok else "INACCURATE_NEEDS_POSTMORTEM"
-
-          df.to_csv(ledger_path, index=False)
-          EOF
-
-      - name: Commit updated chart, rankings & ledger back to repo
+      - name: Commit updated charts, rankings & ledger back to repo
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
