@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
 """
-Micron ($MU) Historical Local Top & Bottom Indicator Backtester (v2 Calibrated)
-===============================================================================
+Micron ($MU) Historical Local Top & Bottom Indicator Backtester (v2.1 Calibrated)
+=================================================================================
 1. Fetches adjusted daily OHLCV for $MU (and $SOXX benchmark) from Tiingo's free
    REST API or local CSV files.
 2. Detects historical local tops & bottoms (+/- 15d fractals with >= 12% swing)
    and ranks 13 causal technical indicators across discovery & out-of-sample eras.
-3. Classifies today's market regime (UPTREND / DOWNTREND / NEUTRAL) using
-   $MU's empirically verified 2010-2026 winning indicators + Multi-Signal
-   Cluster Overrides (pruning sub-1.2x-lift noise indicators).
+3. Classifies today's 20-day market regime (UPTREND / DOWNTREND / NEUTRAL) using:
+   - Horizon-aligned 20-day structure (Close vs EMA21, EMA21 vs SMA50, 10d SMA50
+     slope, 30-day-expiring Tactical VWAP, and MU/SOXX 20d relative trend).
+   - Empirically verified 2010-2026 $MU Core Top & Bottom indicator weights +
+     Multi-Signal Cluster Overrides.
 4. Updates `mu_prediction_ledger.csv` (preserving manual `Post_Mortem_Tag` notes)
-   and renders both `mu_pivot_backtest_chart.png` and the Step 5 & 6 visual
-   `mu_prediction_scorecard.png` dashboard.
+   and renders both `mu_pivot_backtest_chart.png` and `mu_prediction_scorecard.png`.
 """
 
 from __future__ import annotations
@@ -34,10 +35,6 @@ import pandas as pd
 # ---------------------------------------------------------------------------
 # Empirically Verified 2010-2026 $MU Core Indicator Weights (Step 3 -> Step 4)
 # ---------------------------------------------------------------------------
-# Derived from 16-year $MU + $SOXX walk-forward study (77 tops, 80 bottoms).
-# Sub-1.2x-lift / negative-edge timers (e.g. Raw RSI > 70 on tops, standalone
-# Gap-AVWAP flips, Weekly RSI rollover) remain tracked in research CSVs as
-# PRUNED but are excluded from live daily regime alerts.
 
 VERIFIED_MU_TOP_WEIGHTS: Dict[str, float] = {
     "Bollinger_PctB_Reentry": 1.50,    # 58.8% OOS hit, 46.2% Full, 2.43x lift
@@ -90,7 +87,7 @@ def fetch_tiingo_daily(
         headers={
             "Content-Type": "application/json",
             "Authorization": f"Token {api_key}",
-            "User-Agent": "MU-Pivot-Backtester/2.0",
+            "User-Agent": "MU-Pivot-Backtester/2.1",
         },
     )
     try:
@@ -220,10 +217,6 @@ def detect_local_pivots(
     min_swing_pct: float = 0.12,
     cooldown: int = 10,
 ) -> pd.DataFrame:
-    """
-    Identify ground-truth local tops and bottoms using symmetric +/- `window`
-    fractal extrema filtered by a minimum subsequent reversal (`min_swing_pct`).
-    """
     highs = df["High"].to_numpy()
     lows = df["Low"].to_numpy()
     closes = df["Close"].to_numpy()
@@ -337,30 +330,69 @@ def compute_adx(df: pd.DataFrame, period: int = 14) -> Tuple[pd.Series, pd.Serie
     return adx, plus_di, minus_di
 
 
-def compute_event_anchored_vwap(df: pd.DataFrame, gap_thresh: float = 0.06, rvol_thresh: float = 1.8) -> pd.Series:
-    """Causal Event-Anchored VWAP pinned to the latest high-volume >= 6% gap candle."""
+def compute_vwap_lines(
+    df: pd.DataFrame,
+    gap_thresh: float = 0.06,
+    rvol_thresh: float = 1.8,
+    fade_start_age: int = 25,
+    fade_end_age: int = 35,
+    rolling_win: int = 20,
+) -> Tuple[pd.Series, pd.Series]:
+    """
+    Return:
+      1. `event_avwap`: Un-expired Event-Anchored VWAP (for 16-year chart & historical feature #11).
+      2. `tactical_vwap`: v2.1 30-day-expiring Event-AVWAP that smoothly transitions across
+         bars `[fade_start_age..fade_end_age]` onto a 20-day Rolling VWAP so stale 4-month-old
+         anchors never distort 20-day regime classification.
+    """
     typical_price = (df["High"] + df["Low"] + df["Close"]) / 3.0
     vol = df["Volume"].replace(0.0, 1.0)
+    pv = typical_price * vol
+
+    roll_vwap = (
+        pv.rolling(rolling_win, min_periods=1).sum()
+        / vol.rolling(rolling_win, min_periods=1).sum()
+    ).to_numpy()
+
     rvol = vol / vol.rolling(20, min_periods=5).mean()
     abs_ret = df["Close"].pct_change().abs().fillna(0.0)
-
     is_anchor = ((abs_ret >= gap_thresh) & (rvol >= rvol_thresh)).to_numpy()
+
     tp_arr = typical_price.to_numpy()
     vol_arr = vol.to_numpy()
 
-    avwap = np.full(len(df), np.nan)
+    event_avwap = np.full(len(df), np.nan)
+    tactical_vwap = np.full(len(df), np.nan)
+
     cum_pv = 0.0
     cum_v = 0.0
+    age = 0
+
     for i in range(len(df)):
         if i == 0 or is_anchor[i]:
             cum_pv = tp_arr[i] * vol_arr[i]
             cum_v = vol_arr[i]
+            age = 0
         else:
             cum_pv += tp_arr[i] * vol_arr[i]
             cum_v += vol_arr[i]
-        avwap[i] = cum_pv / cum_v if cum_v > 0 else tp_arr[i]
+            age += 1
 
-    return pd.Series(avwap, index=df.index, name="Event_AVWAP")
+        ev_val = cum_pv / cum_v if cum_v > 0 else tp_arr[i]
+        event_avwap[i] = ev_val
+
+        if age <= fade_start_age:
+            tactical_vwap[i] = ev_val
+        elif age >= fade_end_age:
+            tactical_vwap[i] = roll_vwap[i]
+        else:
+            w_roll = (age - fade_start_age) / float(fade_end_age - fade_start_age)
+            tactical_vwap[i] = (1.0 - w_roll) * ev_val + w_roll * roll_vwap[i]
+
+    return (
+        pd.Series(event_avwap, index=df.index, name="Event_AVWAP"),
+        pd.Series(tactical_vwap, index=df.index, name="Tactical_VWAP"),
+    )
 
 
 def engineer_features_and_signals(
@@ -403,7 +435,7 @@ def engineer_features_and_signals(
     feat["RVOL20"] = vol / vol.rolling(20, min_periods=10).mean()
     obv_step = np.sign(close.diff().fillna(0.0)) * vol
     feat["OBV"] = obv_step.cumsum()
-    feat["Event_AVWAP"] = compute_event_anchored_vwap(feat)
+    feat["Event_AVWAP"], feat["Tactical_VWAP"] = compute_vwap_lines(feat)
 
     feat["ADX14"], feat["Plus_DI14"], feat["Minus_DI14"] = compute_adx(feat, 14)
 
@@ -715,53 +747,70 @@ def run_walk_forward_ranking(
 
 
 # ---------------------------------------------------------------------------
-# 5. Calibrated v2 $MU Market Regime Classifier (Step 4 Upgrade)
+# 5. Horizon-Aligned v2.1 $MU 20-Day Market Regime Classifier (Step 6 Upgrade)
 # ---------------------------------------------------------------------------
 
-def classify_bar_regime_v2(
+def classify_bar_regime_v2_1(
     feat: pd.DataFrame,
     signals: Dict[str, Tuple[pd.Series, pd.Series, str]],
     idx: int,
 ) -> Dict[str, object]:
     """
-    Causally classify bar `idx` into UPTREND, DOWNTREND, or NEUTRAL using:
-      1. 5-factor structural trend score (SMA50, SMA50 20d slope, SMA200,
-         Event-AVWAP, and MU/SOXX 20d relative trend).
+    Causally classify bar `idx` into UPTREND, DOWNTREND, or NEUTRAL for a 20-day
+    forward horizon using:
+      1. 5-factor 20-day horizon-aligned structure score:
+         - Close vs EMA21 (+1/-1)
+         - EMA21 vs SMA50 (+1/-1)  [blocks bear-rally whipsaws; enables early downtrend detection]
+         - SMA50 10-day slope (+1/-1)
+         - Close vs Tactical_VWAP (30-day-expiring Event-AVWAP -> 20d Rolling VWAP) (+1/-1)
+         - MU/SOXX vs 20-day SMA of MU/SOXX (+1/-1)
       2. Verified 2010-2026 $MU Core Top & Bottom indicator weights over `[idx-4 : idx]`.
-      3. Multi-Signal Cluster Override:
+      3. Multi-Signal Cluster Overrides:
          - Low-ADX (<25) UPTREND or MU/SOXX-diverging UPTREND with >= 2.5 weighted
            Top Pressure downgrades to NEUTRAL (Tactical Top Digestion).
          - DOWNTREND with >= 2.5 weighted Bottom Pressure upgrades to NEUTRAL
            (Capitulation Bottom Watch).
     """
     row = feat.iloc[idx]
-    prev_idx = max(0, idx - 20)
-    prev20 = feat.iloc[prev_idx]
+    prev10 = feat.iloc[max(0, idx - 10)]
 
     trend_points = 0
     reasons: List[str] = []
 
-    if pd.notna(row["SMA50"]):
-        if row["Close"] > row["SMA50"]:
-            trend_points += 1
-            reasons.append("Close > SMA50")
-        else:
-            trend_points -= 1
-            reasons.append("Close < SMA50")
-
-        sma50_rising = bool(row["SMA50"] > prev20["SMA50"]) if pd.notna(prev20["SMA50"]) else False
-        trend_points += 1 if sma50_rising else -1
-
-    if pd.notna(row["SMA200"]):
-        trend_points += 1 if row["Close"] > row["SMA200"] else -1
-
-    if row["Close"] > row["Event_AVWAP"]:
+    # Vote 1: Fast institutional swing trend (Close vs EMA21)
+    if row["Close"] > row["EMA21"]:
         trend_points += 1
-        reasons.append("Above Event-AVWAP")
+        reasons.append("Close > EMA21")
     else:
         trend_points -= 1
-        reasons.append("Below Event-AVWAP")
+        reasons.append("Close < EMA21")
 
+    # Vote 2 & 3: Intermediate moving-average alignment (EMA21 vs SMA50) & 10d SMA50 slope
+    if pd.notna(row["SMA50"]):
+        if row["EMA21"] > row["SMA50"]:
+            trend_points += 1
+            reasons.append("EMA21 > SMA50")
+        else:
+            trend_points -= 1
+            reasons.append("EMA21 < SMA50")
+
+        sma50_rising = bool(row["SMA50"] > prev10["SMA50"]) if pd.notna(prev10["SMA50"]) else False
+        if sma50_rising:
+            trend_points += 1
+            reasons.append("SMA50 Rising")
+        else:
+            trend_points -= 1
+            reasons.append("SMA50 Falling")
+
+    # Vote 4: 30-day-expiring Tactical VWAP (prevents 4-month-old gap anchors from lagging 45% below price)
+    if row["Close"] > row["Tactical_VWAP"]:
+        trend_points += 1
+        reasons.append("Above Tactical-VWAP")
+    else:
+        trend_points -= 1
+        reasons.append("Below Tactical-VWAP")
+
+    # Vote 5: Semiconductor relative leadership (MU / SOXX vs 20d SMA)
     if "RS_SOXX" in feat.columns and pd.notna(row.get("RS_SOXX")) and pd.notna(row.get("RS_SOXX_SMA20")):
         if row["RS_SOXX"] >= row["RS_SOXX_SMA20"]:
             trend_points += 1
@@ -794,18 +843,15 @@ def classify_bar_regime_v2(
 
     adx_val = float(row["ADX14"]) if pd.notna(row["ADX14"]) else 20.0
     regime = base_regime
-    override_note: Optional[str] = None
 
     if base_regime == "UPTREND" and top_pressure >= 2.5 and (
         adx_val < 25.0 or "MU_vs_SOXX_RS_Divergence" in active_tops
     ):
         regime = "NEUTRAL"
-        override_note = f"Override: Top Cluster Digestion (wt={top_pressure:.2f}, ADX={adx_val:.1f})"
-        reasons.append(override_note)
+        reasons.append(f"Override: Top Cluster Digestion (wt={top_pressure:.2f}, ADX={adx_val:.1f})")
     elif base_regime == "DOWNTREND" and bot_pressure >= 2.5:
         regime = "NEUTRAL"
-        override_note = f"Override: Bottom Capitulation Watch (wt={bot_pressure:.2f})"
-        reasons.append(override_note)
+        reasons.append(f"Override: Bottom Capitulation Watch (wt={bot_pressure:.2f})")
 
     return {
         "as_of_date": str(feat.index[idx].date()),
@@ -828,16 +874,15 @@ def classify_bar_regime_v2(
 def compute_walk_forward_regime_series(
     feat: pd.DataFrame,
     signals: Dict[str, Tuple[pd.Series, pd.Series, str]],
-    lookback_bars: int = 126,
+    start_idx: int,
 ) -> pd.DataFrame:
-    """Compute causal daily v2 regimes over the trailing `lookback_bars` (~6 months) for visual context."""
-    start_idx = max(205, len(feat) - lookback_bars)
+    """Compute causal daily v2.1 regimes from `start_idx` to end of dataset."""
     records: List[Dict[str, object]] = []
     closes = feat["Close"].to_numpy()
     n = len(feat)
 
     for idx in range(start_idx, n):
-        snap = classify_bar_regime_v2(feat, signals, idx)
+        snap = classify_bar_regime_v2_1(feat, signals, idx)
         fwd20 = ((closes[idx + 20] / closes[idx]) - 1.0) * 100.0 if (idx + 20 < n) else np.nan
         reg = str(snap["regime"])
         if np.isnan(fwd20):
@@ -869,11 +914,6 @@ def update_prediction_ledger(
     regime_state: Dict[str, object],
     feat: pd.DataFrame,
 ) -> pd.DataFrame:
-    """
-    Upsert today's prediction into `mu_prediction_ledger.csv` (preserving manual
-    `Post_Mortem_Tag` entries) and grade matured 5-day and 20-day calls directly
-    against actual trading-day closes in `feat`.
-    """
     row = {
         "Date": regime_state["as_of_date"],
         "Close": regime_state["close"],
@@ -936,16 +976,14 @@ def update_prediction_ledger(
 
 def save_prediction_scorecard_plot(
     feat: pd.DataFrame,
-    wf_regimes: pd.DataFrame,
+    wf_6m: pd.DataFrame,
+    wf_oos: pd.DataFrame,
     ledger_df: pd.DataFrame,
     out_path: Path,
     ticker: str = "MU",
 ) -> None:
     """
-    Render Step 5 & 6 Prediction Performance & Post-Mortem Scorecard (`mu_prediction_scorecard.png`):
-      - Top Panel: Trailing 6-month $MU price shaded by calibrated v2 daily regime + live logged calls.
-      - Bottom-Left: Live ledger status counts + walk-forward v2 20-day hit rate by regime state.
-      - Bottom-Right: Post-Mortem root-cause breakdown of `INACCURATE_NEEDS_POSTMORTEM` calls.
+    Render Step 5 & 6 Prediction Performance & Post-Mortem Scorecard (`mu_prediction_scorecard.png`).
     """
     import matplotlib.gridspec as gridspec
     import matplotlib.patches as mpatches
@@ -957,10 +995,10 @@ def save_prediction_scorecard_plot(
     ax_acc = fig.add_subplot(gs[1, 0])
     ax_pm = fig.add_subplot(gs[1, 1])
 
-    sub_feat = feat.reindex(wf_regimes.index)
-    dates = wf_regimes.index
-    closes = wf_regimes["Close"].to_numpy()
-    regs = wf_regimes["Regime"].tolist()
+    sub_feat = feat.reindex(wf_6m.index)
+    dates = wf_6m.index
+    closes = wf_6m["Close"].to_numpy()
+    regs = wf_6m["Regime"].tolist()
 
     regime_colors = {"UPTREND": "#bbf7d0", "NEUTRAL": "#fef08a", "DOWNTREND": "#fecaca"}
     span_start = 0
@@ -972,9 +1010,10 @@ def save_prediction_scorecard_plot(
             span_start = i
 
     ax_price.plot(dates, closes, color="#111827", lw=1.7, label=f"${ticker} Adj Close")
+    ax_price.plot(dates, sub_feat["EMA21"], color="#7c3aed", lw=1.05, ls="-.", label="21-Day EMA")
     if sub_feat["SMA50"].notna().any():
         ax_price.plot(dates, sub_feat["SMA50"], color="#2563eb", lw=1.15, ls="--", label="50-Day SMA")
-    ax_price.plot(dates, sub_feat["Event_AVWAP"], color="#d97706", lw=1.1, alpha=0.9, label="Event-Anchored VWAP")
+    ax_price.plot(dates, sub_feat["Tactical_VWAP"], color="#d97706", lw=1.15, alpha=0.9, label="Tactical VWAP (30d->20d)")
 
     if not ledger_df.empty:
         led = ledger_df.copy()
@@ -1001,35 +1040,38 @@ def save_prediction_scorecard_plot(
                 s=95, zorder=8, marker="x", lw=2.2, label=f"Live Miss -> Post-Mortem ({len(miss)})",
             )
 
-    up_patch = mpatches.Patch(color="#bbf7d0", alpha=0.6, label="v2 UPTREND Zone")
-    neu_patch = mpatches.Patch(color="#fef08a", alpha=0.6, label="v2 NEUTRAL / Digestion Zone")
-    dn_patch = mpatches.Patch(color="#fecaca", alpha=0.6, label="v2 DOWNTREND Zone")
+    up_patch = mpatches.Patch(color="#bbf7d0", alpha=0.6, label="v2.1 UPTREND")
+    neu_patch = mpatches.Patch(color="#fef08a", alpha=0.6, label="v2.1 NEUTRAL")
+    dn_patch = mpatches.Patch(color="#fecaca", alpha=0.6, label="v2.1 DOWNTREND")
 
     handles, _ = ax_price.get_legend_handles_labels()
-    ax_price.legend(handles=handles + [up_patch, neu_patch, dn_patch], loc="upper left", ncol=4, fontsize=8.5)
+    ax_price.legend(handles=handles + [up_patch, neu_patch, dn_patch], loc="upper left", ncol=4, fontsize=8.3)
     ax_price.set_title(
-        f"${ticker} Trailing 6-Month Calibrated v2 Regime Ribbon & Live Prediction Ledger",
+        f"${ticker} Trailing 6-Month Horizon-Aligned v2.1 Regime Ribbon & Live Prediction Ledger",
         fontsize=12, fontweight="bold",
     )
     ax_price.set_ylabel("Adjusted Close (USD)")
     ax_price.grid(True, alpha=0.25)
 
-    matured_wf = wf_regimes.dropna(subset=["Is_Accurate_20d"])
+    matured_6m = wf_6m.dropna(subset=["Is_Accurate_20d"])
+    matured_oos = wf_oos.dropna(subset=["Is_Accurate_20d"])
     reg_order = ["UPTREND", "NEUTRAL", "DOWNTREND"]
     wf_rates: List[float] = []
     wf_counts: List[int] = []
     for r_name in reg_order:
-        sub = matured_wf[matured_wf["Regime"] == r_name]
+        sub = matured_6m[matured_6m["Regime"] == r_name]
         wf_counts.append(len(sub))
         wf_rates.append(float(sub["Is_Accurate_20d"].mean() * 100.0) if len(sub) > 0 else 0.0)
 
-    overall_wf = float(matured_wf["Is_Accurate_20d"].mean() * 100.0) if len(matured_wf) > 0 else 0.0
+    overall_6m = float(matured_6m["Is_Accurate_20d"].mean() * 100.0) if len(matured_6m) > 0 else 0.0
+    overall_oos = float(matured_oos["Is_Accurate_20d"].mean() * 100.0) if len(matured_oos) > 0 else 0.0
+
     n_live_total = len(ledger_df)
     n_live_eval = int((ledger_df["Evaluation_20d"] != "PENDING").sum()) if not ledger_df.empty else 0
     n_live_acc = int((ledger_df["Evaluation_20d"] == "ACCURATE").sum()) if not ledger_df.empty else 0
     live_rate = (n_live_acc / n_live_eval * 100.0) if n_live_eval > 0 else 0.0
 
-    bar_labels = [f"WF {r}\n(n={c})" for r, c in zip(reg_order, wf_counts)] + [
+    bar_labels = [f"6M {r}\n(n={c})" for r, c in zip(reg_order, wf_counts)] + [
         f"Live Ledger\n(eval={n_live_eval}/{n_live_total})"
     ]
     bar_vals = wf_rates + [live_rate]
@@ -1040,8 +1082,8 @@ def save_prediction_scorecard_plot(
     ax_acc.set_ylim(0, 108)
     ax_acc.set_ylabel("20-Trading-Day Accuracy (%)")
     ax_acc.set_title(
-        f"20-Day Regime Accuracy (6M Walk-Forward Avg: {overall_wf:.1f}%)",
-        fontsize=11, fontweight="bold",
+        f"20d Accuracy (6M Avg: {overall_6m:.1f}% | Multi-Yr OOS: {overall_oos:.1f}%)",
+        fontsize=10.8, fontweight="bold",
     )
     ax_acc.grid(True, axis="y", alpha=0.25)
 
@@ -1117,7 +1159,7 @@ def print_leaderboard(title: str, df: pd.DataFrame) -> None:
     ]
     headers = {
         "indicator": "Indicator",
-        "live_role": "v2_Status",
+        "live_role": "v2.1_Status",
         "n_signals": "Sigs",
         "precision_pct": "Hit%",
         "recall_pct": "Recall%",
@@ -1184,7 +1226,7 @@ def save_diagnostic_plot(
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="v2 Calibrated $MU Local Top/Bottom Backtester, Regime Engine & Prediction Scorecard."
+        description="v2.1 Horizon-Aligned $MU Local Top/Bottom Backtester, Regime Engine & Prediction Scorecard."
     )
     parser.add_argument("--ticker", default="MU", help="Primary stock ticker for Tiingo fetch (default: MU).")
     parser.add_argument("--benchmark", default="SOXX", help="Semiconductor benchmark ticker (default: SOXX; pass '' to skip).")
@@ -1239,8 +1281,13 @@ def main() -> int:
     top_ranking, bot_ranking = run_walk_forward_ranking(
         feat, pivots, signals, window=args.window, train_ratio=args.train_ratio
     )
-    regime_state = classify_bar_regime_v2(feat, signals, len(feat) - 1)
-    wf_regimes = compute_walk_forward_regime_series(feat, signals, lookback_bars=126)
+    regime_state = classify_bar_regime_v2_1(feat, signals, len(feat) - 1)
+
+    oos_start = 205 + int((len(feat) - 205) * args.train_ratio)
+    wf_oos = compute_walk_forward_regime_series(feat, signals, start_idx=max(205, oos_start))
+    wf_6m = wf_oos.iloc[-126:] if len(wf_oos) >= 126 else compute_walk_forward_regime_series(
+        feat, signals, start_idx=max(205, len(feat) - 126)
+    )
 
     n_tops = int(pivots["Is_Local_Top"].sum())
     n_bots = int(pivots["Is_Local_Bottom"].sum())
@@ -1250,11 +1297,17 @@ def main() -> int:
         f"Verified Local Tops: {n_tops} | Verified Local Bottoms: {n_bots}"
     )
 
-    print_leaderboard(f"${args.ticker} LOCAL TOP INDICATORS — v2 CALIBRATED STATUS", top_ranking)
-    print_leaderboard(f"${args.ticker} LOCAL BOTTOM INDICATORS — v2 CALIBRATED STATUS", bot_ranking)
+    print_leaderboard(f"${args.ticker} LOCAL TOP INDICATORS — v2.1 CALIBRATED STATUS", top_ranking)
+    print_leaderboard(f"${args.ticker} LOCAL BOTTOM INDICATORS — v2.1 CALIBRATED STATUS", bot_ranking)
+
+    acc_6m = float(wf_6m["Is_Accurate_20d"].dropna().mean() * 100.0) if wf_6m["Is_Accurate_20d"].notna().any() else 0.0
+    acc_oos = float(wf_oos["Is_Accurate_20d"].dropna().mean() * 100.0) if wf_oos["Is_Accurate_20d"].notna().any() else 0.0
 
     print(f"\n{'=' * 114}")
-    print(f" CALIBRATED v2 DAILY MARKET REGIME SNAPSHOT (As of {regime_state['as_of_date']})")
+    print(
+        f" CALIBRATED v2.1 DAILY MARKET REGIME SNAPSHOT (As of {regime_state['as_of_date']}) | "
+        f"6M WF Acc: {acc_6m:.1f}% | Multi-Yr OOS Acc: {acc_oos:.1f}%"
+    )
     print(f"{'=' * 114}")
     print(
         f" Close: ${regime_state['close']} | Final State: {regime_state['regime']} "
@@ -1283,7 +1336,7 @@ def main() -> int:
             with open(out_dir / f"{args.ticker.lower()}_latest_regime.json", "w", encoding="utf-8") as f:
                 json.dump(regime_state, f, indent=2)
             ledger_df = update_prediction_ledger(ledger_path, regime_state, feat)
-            print(f"\n[EXPORT] Saved v2 rankings, pivots, regime JSON & prediction ledger to: {out_dir.resolve()}")
+            print(f"\n[EXPORT] Saved v2.1 rankings, pivots, regime JSON & prediction ledger to: {out_dir.resolve()}")
         else:
             ledger_df = pd.read_csv(ledger_path) if ledger_path.exists() else pd.DataFrame()
 
@@ -1291,7 +1344,7 @@ def main() -> int:
             plot_path = out_dir / f"{args.ticker.lower()}_pivot_backtest_chart.png"
             save_diagnostic_plot(feat, pivots, top_ranking, bot_ranking, plot_path, ticker=args.ticker)
             scorecard_path = out_dir / f"{args.ticker.lower()}_prediction_scorecard.png"
-            save_prediction_scorecard_plot(feat, wf_regimes, ledger_df, scorecard_path, ticker=args.ticker)
+            save_prediction_scorecard_plot(feat, wf_6m, wf_oos, ledger_df, scorecard_path, ticker=args.ticker)
             print(f"[EXPORT] Saved charts: {plot_path.name} and {scorecard_path.name}")
 
     return 0
