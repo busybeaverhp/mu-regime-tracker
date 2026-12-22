@@ -1,2 +1,3 @@
 Date,Close,Predicted_Regime,Trend_Score,RSI14,Weekly_RSI14,SMA200_Ext_Pct,ADX14,Top_Warnings,Bottom_Signals,Fwd_5d_Pct,Fwd_20d_Pct,Evaluation_20d,Post_Mortem_Tag
 2026-12-18,806.37,NEUTRAL,1,54.7,49.8,0.5,20.3,Bollinger_PctB_Reentry;MACD_Hist_Peak_Flip;OBV_20d_Divergence,,,,PENDING,
+2026-12-21,800.0,NEUTRAL,1,54.1,49.6,-0.5,19.9,Bollinger_PctB_Reentry;MACD_Hist_Peak_Flip;OBV_20d_Divergence,,,,PENDING,
