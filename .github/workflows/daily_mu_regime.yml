@@ -21,27 +21,29 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Install data & charting libraries
-        run: pip install pandas numpy matplotlib
+      - name: Install scientific & charting libraries
+        run: pip install pandas numpy matplotlib scipy
 
-      - name: Run MU v2.1 backtest, regime ledger & scorecard
+      - name: Run MU v3 Three-Governor tournament & Gemini executive report
         env:
           TIINGO_API_KEY: ${{ secrets.TIINGO_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           python3 mu_pivot_indicator_backtest.py \
             --ticker MU \
-            --benchmark SOXX \
+            --peers SOXX,WDC,NVDA,HYG,IEF \
             --start 2010-01-01 \
             --out-dir ./results \
             --plot
+          cat ./results/daily_governor_report.md >> $GITHUB_STEP_SUMMARY
 
-      - name: Commit updated charts, rankings & ledger back to repo
+      - name: Commit updated charts, governor state, report & ledger
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add results/
           git diff --staged --quiet || (
-            git commit -m "chore: update MU regime & ledger ($(date -u +'%Y-%m-%d'))" &&
+            git commit -m "chore: update MU v3 governors & report ($(date -u +'%Y-%m-%d'))" &&
             git pull --rebase &&
             git push
           )
