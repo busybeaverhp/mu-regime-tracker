@@ -1,0 +1,59 @@
+{
+  "as_of_date": "2026-12-21",
+  "champion_framework": "F1_Chandelier_Trend",
+  "governor_action": "PROMOTED_OR_CONFIRMED:F1_Chandelier_Trend",
+  "live_regime": "DOWNTREND",
+  "campaign_day": 9,
+  "active_feature_count": 6,
+  "muted_feature_count": 11,
+  "arena_standings": [
+    {
+      "framework": "F1_Chandelier_Trend",
+      "net_ev_1y_atr": 0.178,
+      "net_ev_3y_atr": -0.043,
+      "profit_factor_1y": 1.46,
+      "directional_win_1y_pct": 56.7,
+      "flips_1y": 16,
+      "avg_campaign_days_1y": 14.8,
+      "tournament_score": 19.54,
+      "current_call": "DOWNTREND",
+      "current_campaign_day": 9
+    },
+    {
+      "framework": "F4_Adaptive_MetaEnsemble",
+      "net_ev_1y_atr": 0.027,
+      "net_ev_3y_atr": -0.086,
+      "profit_factor_1y": 1.2,
+      "directional_win_1y_pct": 47.9,
+      "flips_1y": 15,
+      "avg_campaign_days_1y": 15.8,
+      "tournament_score": 5.1,
+      "current_call": "NEUTRAL",
+      "current_campaign_day": 90
+    },
+    {
+      "framework": "F2_CrossAsset_RidgeML",
+      "net_ev_1y_atr": -0.02,
+      "net_ev_3y_atr": 0.045,
+      "profit_factor_1y": 1.06,
+      "directional_win_1y_pct": 46.5,
+      "flips_1y": 21,
+      "avg_campaign_days_1y": 11.5,
+      "tournament_score": 4.42,
+      "current_call": "UPTREND",
+      "current_campaign_day": 17
+    },
+    {
+      "framework": "F3_VolRegime_Markov",
+      "net_ev_1y_atr": -0.116,
+      "net_ev_3y_atr": -0.121,
+      "profit_factor_1y": 0.92,
+      "directional_win_1y_pct": 48.1,
+      "flips_1y": 22,
+      "avg_campaign_days_1y": 11.0,
+      "tournament_score": -10.22,
+      "current_call": "DOWNTREND",
+      "current_campaign_day": 9
+    }
+  ]
+}

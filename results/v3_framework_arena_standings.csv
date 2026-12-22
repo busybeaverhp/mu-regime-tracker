@@ -1,0 +1,5 @@
+framework,net_ev_1y_atr,net_ev_3y_atr,profit_factor_1y,directional_win_1y_pct,flips_1y,avg_campaign_days_1y,tournament_score,current_call,current_campaign_day
+F1_Chandelier_Trend,0.178,-0.043,1.46,56.7,16,14.8,19.54,DOWNTREND,9
+F4_Adaptive_MetaEnsemble,0.027,-0.086,1.2,47.9,15,15.8,5.1,NEUTRAL,90
+F2_CrossAsset_RidgeML,-0.02,0.045,1.06,46.5,21,11.5,4.42,UPTREND,17
+F3_VolRegime_Markov,-0.116,-0.121,0.92,48.1,22,11.0,-10.22,DOWNTREND,9
