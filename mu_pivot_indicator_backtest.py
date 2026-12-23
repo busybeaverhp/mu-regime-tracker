@@ -29,6 +29,7 @@ import argparse
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -915,35 +916,52 @@ def call_gemini_free_api(prompt_text: str, api_key: str, preferred_model: Option
         }
     ).encode("utf-8")
 
+    backoff_delays = (3, 8, 16)
+    transient_http_codes = {429, 500, 502, 503, 504}
     last_err = ""
-    for model_id in ordered_models:
+    for model_idx, model_id in enumerate(ordered_models):
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent"
-        req = urllib.request.Request(
-            url,
-            data=payload,
-            headers={
-                "Content-Type": "application/json",
-                "x-goog-api-key": api_key,
-                "User-Agent": "MU-SelfEvolving-v3/3.0",
-            },
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=30) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-            candidates = data.get("candidates") or []
-            if candidates:
-                parts = candidates[0].get("content", {}).get("parts") or []
-                text = "".join(p.get("text", "") for p in parts).strip()
-                if text:
-                    return text, model_id
-        except urllib.error.HTTPError as exc:
-            body = exc.read().decode("utf-8", errors="replace")[:240]
-            last_err = f"{model_id} -> HTTP {exc.code}: {body}"
-        except Exception as exc:
-            last_err = f"{model_id} -> {exc}"
+        for attempt, delay in enumerate(backoff_delays):
+            req = urllib.request.Request(
+                url,
+                data=payload,
+                headers={
+                    "Content-Type": "application/json",
+                    "x-goog-api-key": api_key,
+                    "User-Agent": "MU-SelfEvolving-v3/3.0",
+                },
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=30) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                candidates = data.get("candidates") or []
+                if candidates:
+                    parts = candidates[0].get("content", {}).get("parts") or []
+                    text = "".join(p.get("text", "") for p in parts).strip()
+                    if text:
+                        return text, model_id
+                last_err = f"{model_id} -> empty response payload"
+                break
+            except urllib.error.HTTPError as exc:
+                body = exc.read().decode("utf-8", errors="replace")[:240]
+                last_err = f"{model_id} -> HTTP {exc.code}: {body}"
+                if exc.code in transient_http_codes:
+                    if attempt < len(backoff_delays) - 1 or model_idx < len(ordered_models) - 1:
+                        time.sleep(delay)
+                    continue
+                break
+            except urllib.error.URLError as exc:
+                last_err = f"{model_id} -> {exc}"
+                if attempt < len(backoff_delays) - 1 or model_idx < len(ordered_models) - 1:
+                    time.sleep(delay)
+                continue
+            except Exception as exc:
+                last_err = f"{model_id} -> {exc}"
+                break
 
-    return None, last_err
+    sanitized_err = " ".join(str(last_err).split())[:140]
+    return None, sanitized_err
 
 
 def generate_daily_executive_report(
@@ -962,6 +980,7 @@ def generate_daily_executive_report(
 
     ai_commentary = ""
     used_model = "Deterministic-Fallback (No GEMINI_API_KEY set)"
+    api_err = ""
 
     if gemini_key:
         summary_context = {
@@ -992,21 +1011,28 @@ def generate_daily_executive_report(
             ai_commentary = text
             used_model = f"Gemini API ({model_or_err})"
         else:
-            used_model = f"Deterministic-Fallback ({model_or_err})"
+            api_err = " ".join(str(model_or_err).split())[:140]
+            used_model = f"Deterministic-Fallback ({api_err})"
 
     if not ai_commentary:
         top3_feats = ", ".join(
             f"`{r.feature}` (IC={r.blended_ic:+.3f}, z={r.latest_z:+.2f})"
             for r in active_sigs.head(3).itertuples()
         )
-        ai_commentary = "\n".join(
-            [
-                f"- **Active Campaign**: `{champ_name}` holds **{regime_state['regime']}** (Day {int(champ_row['current_campaign_day'])} of contiguous block) with 1Y OOS Net EV `{champ_row['net_ev_1y_atr']:+.3f} ATR` and Profit Factor `{champ_row['profit_factor_1y']:.2f}`.",
-                f"- **Leading Signal Drivers**: Signal Governor kept `{len(active_sigs)}/{len(sig_df)}` features active (muting `{len(muted_sigs)}` low-IC indicators); strongest active drivers are {top3_feats}.",
-                f"- **Stability & Sizing**: Avg campaign length is `{champ_row['avg_campaign_days_1y']:.1f}` trading days (`{int(champ_row['flips_1y'])}` flips/yr). Tactical sizing note: `{regime_state.get('tactical_sizing_note', 'None')}`.",
-                "- **Tip**: Add a free Google AI Studio `GEMINI_API_KEY` secret in GitHub Settings -> Secrets -> Actions to enable live Gemini narrative synthesis.",
-            ]
-        )
+        fallback_bullets = [
+            f"- **Active Campaign**: `{champ_name}` holds **{regime_state['regime']}** (Day {int(champ_row['current_campaign_day'])} of contiguous block) with 1Y OOS Net EV `{champ_row['net_ev_1y_atr']:+.3f} ATR` and Profit Factor `{champ_row['profit_factor_1y']:.2f}`.",
+            f"- **Leading Signal Drivers**: Signal Governor kept `{len(active_sigs)}/{len(sig_df)}` features active (muting `{len(muted_sigs)}` low-IC indicators); strongest active drivers are {top3_feats}.",
+            f"- **Stability & Sizing**: Avg campaign length is `{champ_row['avg_campaign_days_1y']:.1f}` trading days (`{int(champ_row['flips_1y'])}` flips/yr). Tactical sizing note: `{regime_state.get('tactical_sizing_note', 'None')}`.",
+        ]
+        if not gemini_key:
+            fallback_bullets.append(
+                "- **Tip**: Add a free Google AI Studio `GEMINI_API_KEY` secret in GitHub Settings -> Secrets -> Actions to enable live Gemini narrative synthesis."
+            )
+        else:
+            fallback_bullets.append(
+                f"- **Gemini API Status**: Transient AI Studio error after 3-attempt backoff retries ({api_err}); rendered deterministic quantitative synthesis."
+            )
+        ai_commentary = "\n".join(fallback_bullets)
 
     md_lines = [
         f"# $MU Self-Evolving v3 Daily Governor Report — {regime_state['as_of_date']}",

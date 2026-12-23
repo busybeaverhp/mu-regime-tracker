@@ -2,8 +2,8 @@ name: Daily MU Market Regime & Pivot Study
 
 on:
   schedule:
-    # Runs Mon-Fri at 22:15 UTC (5:15 PM EST / 6:15 PM EDT, after US EOD bars settle)
-    - cron: '15 22 * * 1-5'
+    # Runs Mon-Fri at 22:23 UTC (5:23 PM EST / 6:23 PM EDT, off-peak after US EOD bars settle)
+    - cron: '23 22 * * 1-5'
   workflow_dispatch:
 
 permissions:
