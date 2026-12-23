@@ -912,7 +912,7 @@ def call_gemini_free_api(prompt_text: str, api_key: str, preferred_model: Option
     payload = json.dumps(
         {
             "contents": [{"parts": [{"text": prompt_text}]}],
-            "generationConfig": {"temperature": 0.25, "maxOutputTokens": 700},
+            "generationConfig": {"temperature": 0.25, "maxOutputTokens": 2500},
         }
     ).encode("utf-8")
 
@@ -937,10 +937,15 @@ def call_gemini_free_api(prompt_text: str, api_key: str, preferred_model: Option
                     data = json.loads(resp.read().decode("utf-8"))
                 candidates = data.get("candidates") or []
                 if candidates:
+                    finish_reason = candidates[0].get("finishReason", "STOP")
                     parts = candidates[0].get("content", {}).get("parts") or []
-                    text = "".join(p.get("text", "") for p in parts).strip()
-                    if text:
-                        return text, model_id
+                    text = "".join(p.get("text", "") for p in parts if not p.get("thought")).strip()
+                    if finish_reason == "MAX_TOKENS" or len(text) < 160:
+                        last_err = f"{model_id} -> truncated ({finish_reason}, {len(text)} chars)"
+                        if attempt < len(backoff_delays) - 1 or model_idx < len(ordered_models) - 1:
+                            time.sleep(delay)
+                        continue
+                    return text, model_id
                 last_err = f"{model_id} -> empty response payload"
                 break
             except urllib.error.HTTPError as exc:
