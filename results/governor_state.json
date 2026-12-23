@@ -1,12 +1,24 @@
 {
   "as_of_date": "2026-12-22",
-  "champion_framework": "F1_Chandelier_Trend",
-  "governor_action": "PROMOTED_OR_CONFIRMED:F1_Chandelier_Trend",
+  "champion_framework": "F5_CreditPeer_GatedChandelier",
+  "governor_action": "BENCHED_F1_Chandelier_Trend_PROMOTED_F5_CreditPeer_GatedChandelier (+4.8 pts)",
   "live_regime": "DOWNTREND",
   "campaign_day": 10,
   "active_feature_count": 7,
   "muted_feature_count": 10,
   "arena_standings": [
+    {
+      "framework": "F5_CreditPeer_GatedChandelier",
+      "net_ev_1y_atr": 0.218,
+      "net_ev_3y_atr": -0.015,
+      "profit_factor_1y": 1.54,
+      "directional_win_1y_pct": 59.1,
+      "flips_1y": 15,
+      "avg_campaign_days_1y": 15.8,
+      "tournament_score": 24.55,
+      "current_call": "DOWNTREND",
+      "current_campaign_day": 10
+    },
     {
       "framework": "F1_Chandelier_Trend",
       "net_ev_1y_atr": 0.179,
