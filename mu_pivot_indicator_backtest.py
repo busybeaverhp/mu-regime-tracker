@@ -615,8 +615,13 @@ def apply_hysteresis_solid_zones(
     exit_thresh: float = -0.10,
     chandelier_atr: float = 3.2,
     min_hold_bars: int = 8,
+    chandelier_atr_series: Optional[np.ndarray] = None,
 ) -> List[str]:
-    """Governor 3 (Stability Gate): Stateful Hysteresis + Chandelier ATR Stop filter."""
+    """Governor 3 (Stability Gate): Stateful Hysteresis + Chandelier ATR Stop filter.
+
+    `chandelier_atr_series` (optional) supplies a causal per-bar Chandelier ATR multiplier;
+    when None the scalar `chandelier_atr` is used, leaving existing frameworks unchanged.
+    """
     n = len(conviction)
     states: List[str] = ["NEUTRAL"] * n
     curr_state = "NEUTRAL"
@@ -628,11 +633,12 @@ def apply_hysteresis_solid_zones(
         s = float(conviction[i])
         c = float(closes[i])
         atr = float(atrs[i]) if not np.isnan(atrs[i]) and atrs[i] > 0 else c * 0.03
+        chand_mult = float(chandelier_atr_series[i]) if chandelier_atr_series is not None else chandelier_atr
         bars_in_state += 1
 
         if curr_state == "UPTREND":
             camp_peak = max(camp_peak, float(highs[i]))
-            chandelier_stop = camp_peak - chandelier_atr * atr
+            chandelier_stop = camp_peak - chand_mult * atr
             stop_broken = c < chandelier_stop
 
             if bars_in_state >= min_hold_bars and (s <= exit_thresh or stop_broken):
@@ -645,7 +651,7 @@ def apply_hysteresis_solid_zones(
 
         elif curr_state == "DOWNTREND":
             camp_trough = min(camp_trough, float(lows[i]))
-            chandelier_cover = camp_trough + chandelier_atr * atr
+            chandelier_cover = camp_trough + chand_mult * atr
             cover_broken = c > chandelier_cover
 
             if bars_in_state >= min_hold_bars and (s >= -exit_thresh or cover_broken):
@@ -784,16 +790,103 @@ def run_competing_frameworks(
                 ens_w = scores / np.sum(scores)
         f4_conv[t] = float(ens_w @ base_convs[:, t])
 
+    # --- Framework 5: Credit/Memory-Peer Gated Chandelier (sign-constrained, non-inverting) ---
+    trend_cols = [
+        c for c in ("MU_EMA21_vs_SMA50", "MU_SMA50_Slope10d", "MU_Tactical_VWAP_Dist", "MU_Donchian40_Pos", "MU_VolAdj_Mom20d")
+        if c in cols
+    ]
+    gate_cols = [
+        c for c in ("Macro_Credit_HYG_IEF_20d", "Lead_WDC_PeerMom20d", "Lead_WDC_vs_MU_5d", "Lead_MU_vs_SOXX_RS20d")
+        if c in cols
+    ]
+    X_trend = X_feat[trend_cols].to_numpy(dtype=float) if trend_cols else np.zeros((n, 0), dtype=float)
+    X_gate = X_feat[gate_cols].to_numpy(dtype=float) if gate_cols else np.zeros((n, 0), dtype=float)
+
+    def purged_blended_ic(X_sub: np.ndarray, end_train: int) -> np.ndarray:
+        """Blended (0.45 full + 0.55 recent-2Y) Spearman IC strictly on bars [220 : end_train)."""
+        out = np.zeros(X_sub.shape[1], dtype=float)
+        if end_train <= 220 + 60:
+            return out
+        y_full = y_payoff[220:end_train]
+        ok_full = ~np.isnan(y_full)
+        rec_start = max(220, end_train - 504)
+        y_rec = y_payoff[rec_start:end_train]
+        ok_rec = ~np.isnan(y_rec)
+        for j in range(X_sub.shape[1]):
+            x_full = X_sub[220:end_train, j][ok_full]
+            x_rec = X_sub[rec_start:end_train, j][ok_rec]
+            ic_full = float(spearmanr(x_full, y_full[ok_full]).statistic) if np.std(x_full) > 1e-8 else 0.0
+            ic_2y = (
+                float(spearmanr(x_rec, y_rec[ok_rec]).statistic)
+                if (ok_rec.sum() > 40 and np.std(x_rec) > 1e-8)
+                else ic_full
+            )
+            ic_full = 0.0 if np.isnan(ic_full) else ic_full
+            ic_2y = 0.0 if np.isnan(ic_2y) else ic_2y
+            out[j] = 0.45 * ic_full + 0.55 * ic_2y
+        return out
+
+    w_trend = np.full(X_trend.shape[1], 1.0 / max(1, X_trend.shape[1]), dtype=float)
+    g_gate = np.full(X_gate.shape[1], 1.0 / max(1, X_gate.shape[1]), dtype=float)
+    raw_trend = np.zeros(n, dtype=float)
+    gate = np.zeros(n, dtype=float)
+    f5_conv = np.zeros(n, dtype=float)
+    f5_chand_atr = np.full(n, 3.2, dtype=float)
+
+    for t in range(warmup, n):
+        if t == warmup or (t - warmup) % refit_step == 0:
+            end_train = t - PURGE_EMBARGO_BARS
+            if X_trend.shape[1] > 0:
+                w_raw = 0.15 + np.maximum(0.0, purged_blended_ic(X_trend, end_train))
+                w_trend = w_raw / np.sum(w_raw)
+            if X_gate.shape[1] > 0:
+                g_raw = 0.10 + np.maximum(0.0, purged_blended_ic(X_gate, end_train))
+                g_gate = g_raw / np.sum(g_raw)
+            assert (w_trend >= 0).all(), "F5 trend weights must be non-negative (no contrarian inversion)."
+            assert (g_gate >= 0).all(), "F5 gate weights must be non-negative (non-inverting gate)."
+
+        rt = float(np.tanh(float(X_trend[t] @ w_trend) * 0.78)) if X_trend.shape[1] > 0 else 0.0
+        gt = float(np.tanh(float(X_gate[t] @ g_gate) * 0.65)) if X_gate.shape[1] > 0 else 0.0
+        raw_trend[t] = rt
+        gate[t] = gt
+
+        # Conviction damping: the gate scales magnitude but can never flip the trend sign.
+        if rt >= 0.0:
+            if gt >= 0.0:
+                cv = min(1.0, rt * (1.0 + 0.20 * gt))
+            else:
+                cv = rt * max(0.35, 1.0 + 0.65 * gt)
+        else:
+            if gt <= 0.0:
+                cv = max(-1.0, rt * (1.0 + 0.20 * abs(gt)))
+            else:
+                cv = rt * max(0.35, 1.0 - 0.65 * gt)
+        f5_conv[t] = cv
+
+        # Dynamic Chandelier: tighten on credit/peer divergence, loosen on confirmation.
+        if (rt >= 0.0 and gt < -0.20) or (rt < 0.0 and gt > 0.20):
+            f5_chand_atr[t] = max(2.1, 3.2 - 1.1 * abs(gt))
+        elif rt * gt > 0.10:
+            f5_chand_atr[t] = min(3.5, 3.2 + 0.3 * abs(gt))
+
+    f5_conv[:warmup] = 0.0
+
     conv_map = {
         "F1_Chandelier_Trend": f1_conv,
         "F2_CrossAsset_RidgeML": f2_conv,
         "F3_VolRegime_Markov": f3_conv,
         "F4_Adaptive_MetaEnsemble": f4_conv,
+        "F5_CreditPeer_GatedChandelier": f5_conv,
+    }
+    chand_series_map: Dict[str, Optional[np.ndarray]] = {
+        "F5_CreditPeer_GatedChandelier": f5_chand_atr,
     }
 
     regimes_map: Dict[str, List[str]] = {}
     for name, c_arr in conv_map.items():
-        regimes_map[name] = apply_hysteresis_solid_zones(c_arr, closes, highs, lows, atrs)
+        regimes_map[name] = apply_hysteresis_solid_zones(
+            c_arr, closes, highs, lows, atrs, chandelier_atr_series=chand_series_map.get(name)
+        )
 
     return regimes_map, conv_map
 
