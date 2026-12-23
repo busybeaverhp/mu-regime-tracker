@@ -616,11 +616,20 @@ def apply_hysteresis_solid_zones(
     chandelier_atr: float = 3.2,
     min_hold_bars: int = 8,
     chandelier_atr_series: Optional[np.ndarray] = None,
+    short_enter_thresh: Optional[float] = None,
+    short_exit_conv: Optional[float] = None,
+    short_allowed_mask: Optional[np.ndarray] = None,
 ) -> List[str]:
     """Governor 3 (Stability Gate): Stateful Hysteresis + Chandelier ATR Stop filter.
 
     `chandelier_atr_series` (optional) supplies a causal per-bar Chandelier ATR multiplier;
     when None the scalar `chandelier_atr` is used, leaving existing frameworks unchanged.
+
+    Optional asymmetric downside gating (all default to None => legacy symmetric behaviour):
+      * `short_enter_thresh`: DOWNTREND entry requires `s <= -short_enter_thresh` (else `-enter_thresh`).
+      * `short_exit_conv`: DOWNTREND exits once `s >= short_exit_conv` (else `-exit_thresh`) or cover breaks.
+      * `short_allowed_mask`: causal boolean array of length n; where False, any transition into
+        DOWNTREND is blocked and the state falls back to / remains NEUTRAL.
     """
     n = len(conviction)
     states: List[str] = ["NEUTRAL"] * n
@@ -629,11 +638,15 @@ def apply_hysteresis_solid_zones(
     camp_peak = closes[0]
     camp_trough = closes[0]
 
+    eff_short_enter = float(short_enter_thresh) if short_enter_thresh is not None else float(enter_thresh)
+    eff_short_exit = float(short_exit_conv) if short_exit_conv is not None else float(-exit_thresh)
+
     for i in range(n):
         s = float(conviction[i])
         c = float(closes[i])
         atr = float(atrs[i]) if not np.isnan(atrs[i]) and atrs[i] > 0 else c * 0.03
         chand_mult = float(chandelier_atr_series[i]) if chandelier_atr_series is not None else chandelier_atr
+        short_ok = True if short_allowed_mask is None else bool(short_allowed_mask[i])
         bars_in_state += 1
 
         if curr_state == "UPTREND":
@@ -642,7 +655,7 @@ def apply_hysteresis_solid_zones(
             stop_broken = c < chandelier_stop
 
             if bars_in_state >= min_hold_bars and (s <= exit_thresh or stop_broken):
-                if s <= -enter_thresh:
+                if s <= -eff_short_enter and short_ok:
                     curr_state = "DOWNTREND"
                     camp_trough = float(lows[i])
                 else:
@@ -654,7 +667,7 @@ def apply_hysteresis_solid_zones(
             chandelier_cover = camp_trough + chand_mult * atr
             cover_broken = c > chandelier_cover
 
-            if bars_in_state >= min_hold_bars and (s >= -exit_thresh or cover_broken):
+            if bars_in_state >= min_hold_bars and (s >= eff_short_exit or cover_broken):
                 if s >= enter_thresh:
                     curr_state = "UPTREND"
                     camp_peak = float(highs[i])
@@ -668,7 +681,7 @@ def apply_hysteresis_solid_zones(
                     curr_state = "UPTREND"
                     camp_peak = float(highs[i])
                     bars_in_state = 1
-                elif s <= -enter_thresh:
+                elif s <= -eff_short_enter and short_ok:
                     curr_state = "DOWNTREND"
                     camp_trough = float(lows[i])
                     bars_in_state = 1
@@ -749,46 +762,6 @@ def run_competing_frameworks(
     rolling_rms = np.sqrt((pred_s ** 2).rolling(252, min_periods=40).mean()).replace(0.0, np.nan).bfill().fillna(0.5)
     f2_conv = np.tanh((pred_s / rolling_rms).to_numpy() * 0.55)
     f2_conv[:warmup] = 0.0
-
-    # --- Framework 3: Volatility & Cross-Asset Breadth Markov Filter ---
-    breadth_pref = [
-        c for c in (
-            "Lead_SOXX_Trend50d",
-            "Lead_SOXX_Mom20d",
-            "Lead_WDC_PeerMom20d",
-            "Lead_NVDA_AIMom20d",
-            "Macro_Credit_HYG_IEF_20d",
-            "MU_VolAdj_Mom20d",
-            "MU_OBV_Slope20d",
-        )
-        if c in cols
-    ]
-    breadth_drive = X_feat[breadth_pref].mean(axis=1).to_numpy()
-    f3_conv = np.zeros(n, dtype=float)
-    log_odds = 0.0
-    persistence = 0.92
-    for t in range(1, n):
-        log_odds = persistence * log_odds + (1.0 - persistence) * float(breadth_drive[t]) * 1.4
-        f3_conv[t] = float(np.tanh(log_odds))
-
-    # --- Framework 4: Adaptive Purged-EV Meta-Ensemble of F1, F2, F3 ---
-    base_convs = np.vstack([f1_conv, f2_conv, f3_conv])
-    f4_conv = np.zeros(n, dtype=float)
-    ens_w = np.array([1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0])
-
-    for t in range(warmup, n):
-        if t == warmup or (t - warmup) % refit_step == 0:
-            ev_end = t - PURGE_EMBARGO_BARS
-            ev_start = max(warmup, ev_end - 252)
-            if ev_end > ev_start + 40:
-                scores = np.zeros(3, dtype=float)
-                y_slice = y_payoff[ev_start:ev_end]
-                ok = ~np.isnan(y_slice)
-                for m_i in range(3):
-                    pos = np.sign(np.where(np.abs(base_convs[m_i, ev_start:ev_end]) >= 0.20, base_convs[m_i, ev_start:ev_end], 0.0))
-                    scores[m_i] = max(0.05, float(np.mean(pos[ok] * y_slice[ok])) + 0.25)
-                ens_w = scores / np.sum(scores)
-        f4_conv[t] = float(ens_w @ base_convs[:, t])
 
     # --- Framework 5: Credit/Memory-Peer Gated Chandelier (sign-constrained, non-inverting) ---
     trend_cols = [
@@ -871,10 +844,59 @@ def run_competing_frameworks(
 
     f5_conv[:warmup] = 0.0
 
+    # --- Framework 3: Asymmetric Credit-Gated Chandelier (F3_AsymCredit_DownGated) ---
+    # Reuses F5's strictly sign-constrained trend spine (`raw_trend`, w_trend >= 0) and non-inverting
+    # credit/peer gate (`gate`, g_gate >= 0), both refit on purged bars [220 : t - 21). The UPTREND
+    # engine is identical to F5; the downside is asymmetrically gated: DOWNTREND entries require a
+    # stricter -0.38 conviction AND causal HYG/IEF credit-stress confirmation, else NEUTRAL.
+    f3_conv = f5_conv.copy()
+    credit_z = (
+        X_feat["Macro_Credit_HYG_IEF_20d"].to_numpy(dtype=float)
+        if "Macro_Credit_HYG_IEF_20d" in cols
+        else gate
+    )
+    f3_short_allowed = np.zeros(n, dtype=bool)
+    f3_chand_atr = np.full(n, 3.2, dtype=float)
+    for t in range(warmup, n):
+        cz = float(credit_z[t]) if not np.isnan(credit_z[t]) else 0.0
+        gt = float(gate[t])
+        rt = float(raw_trend[t])
+        # Causal credit-breakdown mask: shorts allowed only when HYG/IEF confirms corporate credit stress.
+        f3_short_allowed[t] = bool((cz <= -0.15) or (cz <= 0.0 and gt <= -0.25))
+
+        if rt >= 0.0:
+            # UPTREND setups: identical Chandelier logic to F5.
+            if gt < -0.20:
+                f3_chand_atr[t] = max(2.1, 3.2 - 1.1 * abs(gt))
+            elif rt * gt > 0.10:
+                f3_chand_atr[t] = min(3.5, 3.2 + 0.3 * abs(gt))
+        else:
+            # DOWNTREND setups: tighter 2.5 ATR cover, tightening further when the gate disagrees (gt > 0).
+            f3_chand_atr[t] = max(1.9, 2.5 - 0.8 * abs(gt)) if gt > 0.0 else 2.5
+
+    # --- Framework 4: Adaptive Purged-EV Meta-Ensemble of F1, F2, F3 ---
+    base_convs = np.vstack([f1_conv, f2_conv, f3_conv])
+    f4_conv = np.zeros(n, dtype=float)
+    ens_w = np.array([1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0])
+
+    for t in range(warmup, n):
+        if t == warmup or (t - warmup) % refit_step == 0:
+            ev_end = t - PURGE_EMBARGO_BARS
+            ev_start = max(warmup, ev_end - 252)
+            if ev_end > ev_start + 40:
+                scores = np.zeros(3, dtype=float)
+                y_slice = y_payoff[ev_start:ev_end]
+                ok = ~np.isnan(y_slice)
+                for m_i in range(3):
+                    pos = np.sign(np.where(np.abs(base_convs[m_i, ev_start:ev_end]) >= 0.20, base_convs[m_i, ev_start:ev_end], 0.0))
+                    scores[m_i] = max(0.05, float(np.mean(pos[ok] * y_slice[ok])) + 0.25)
+                ens_w = scores / np.sum(scores)
+        f4_conv[t] = float(ens_w @ base_convs[:, t])
+
     conv_map = {
         "F1_Chandelier_Trend": f1_conv,
         "F2_CrossAsset_RidgeML": f2_conv,
-        "F3_VolRegime_Markov": f3_conv,
+        "F3_AsymCredit_DownGated": f3_conv,
         "F4_Adaptive_MetaEnsemble": f4_conv,
         "F5_CreditPeer_GatedChandelier": f5_conv,
     }
@@ -884,9 +906,18 @@ def run_competing_frameworks(
 
     regimes_map: Dict[str, List[str]] = {}
     for name, c_arr in conv_map.items():
-        regimes_map[name] = apply_hysteresis_solid_zones(
-            c_arr, closes, highs, lows, atrs, chandelier_atr_series=chand_series_map.get(name)
-        )
+        if name == "F3_AsymCredit_DownGated":
+            regimes_map[name] = apply_hysteresis_solid_zones(
+                c_arr, closes, highs, lows, atrs,
+                short_enter_thresh=0.38,
+                short_exit_conv=-0.05,
+                chandelier_atr_series=f3_chand_atr,
+                short_allowed_mask=f3_short_allowed,
+            )
+        else:
+            regimes_map[name] = apply_hysteresis_solid_zones(
+                c_arr, closes, highs, lows, atrs, chandelier_atr_series=chand_series_map.get(name)
+            )
 
     return regimes_map, conv_map
 
@@ -1331,7 +1362,12 @@ def save_v3_scorecard_plot(
 
     for b, r in zip(bars, ar.itertuples()):
         tag = f" PF {r.profit_factor_1y:.2f} | EV {r.net_ev_1y_atr:+.2f} ATR"
-        ax_arena.text(b.get_width() + 0.04, b.get_y() + b.get_height() / 2.0, tag, va="center", ha="left", fontsize=8.0, fontweight="bold")
+        # Anchor labels right of the x = 1.0 breakeven line so sub-breakeven bars never collide with it.
+        label_x = max(float(b.get_width()), 1.0) + 0.04
+        ax_arena.text(
+            label_x, b.get_y() + b.get_height() / 2.0, tag, va="center", ha="left", fontsize=8.0, fontweight="bold",
+            bbox=dict(facecolor="white", edgecolor="none", alpha=0.75, pad=0.6),
+        )
 
     top_s = sig_df.head(8).iloc[::-1]
     y_s = np.arange(len(top_s))
