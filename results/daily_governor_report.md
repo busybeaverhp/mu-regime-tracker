@@ -1,44 +1,44 @@
-# $MU Self-Evolving v3 Daily Governor Report — 2026-12-22
+# $MU Self-Evolving v3 Daily Governor Report — 2026-12-23
 
-**Live Regime:** `DOWNTREND` (Day `10` of Solid Block) | **$MU Close:** `$773.91` | **Live Champion:** `F5_CreditPeer_GatedChandelier`
-**Framework Governor Action:** `BENCHED_F1_Chandelier_Trend_PROMOTED_F5_CreditPeer_GatedChandelier (+4.8 pts)`
+**Live Regime:** `DOWNTREND` (Day `11` of Solid Block) | **$MU Close:** `$771.03` | **Live Champion:** `F5_CreditPeer_GatedChandelier`
+**Framework Governor Action:** `PROMOTED_OR_CONFIRMED:F5_CreditPeer_GatedChandelier`
 **Tactical Sizing Badge (Non-Regime-Flipping):** `Hold Solid Campaign`
 
-## 1. Executive Synthesis (Gemini API (gemini-3.5-flash-lite))
+## 1. Executive Synthesis (Gemini API (gemini-3.6-flash))
 
-* **Champion Call & Edge:** Today's $MU ($773.91) regime call is DOWNTREND under campaign day 10, driven by the promotion of `F5_CreditPeer_GatedChandelier` over `F1_Chandelier_Trend` (+4.8 pts governance shift). The Champion delivers a 1-year net EV of 0.218 ATR, a 1.54 profit factor, and a 59.1% directional win rate.
-* **Driver Telemetry:** The call is propelled by cross-asset lead-lag and internal structure. Key active drivers include `Macro_Credit_HYG_IEF_20d` (recent 2y IC: 0.1686, z: 0.56), peer memory `Lead_WDC_PeerMom20d` (recent 2y IC: 0.1045), and internal `MU_Vol_Compression` (recent 2y IC: -0.1353, z: 0.08), reflecting broad semiconductor and credit caution.
-* **Framework Arena Status:** `F5_CreditPeer_GatedChandelier` leads the arena (tournament score 24.55) by successfully filtering out false breakouts through credit/peer gating. It matches F1's stability profile (15 annual flips, 15.8 avg campaign days) while outperforming F1's 1-year net EV (0.179 ATR) and win rate (56.7%).
-* **Emerging Risk & Next Steps:** 3-year net EV across top trend frameworks remains negative (-0.015 ATR for F5; -0.043 ATR for F1), indicating vulnerability in choppy regime transitions. If edge narrows, testing an expanded multi-factor credit interaction feature or optimizing `Lead_WDC_vs_MU_5d` (latest z: 1.08) should be prioritized.
+* **Regime Call & Edge:** The system confirms a **DOWNTREND** call for $MU ($771.03) under Champion `F5_CreditPeer_GatedChandelier`, currently on Day 11 of a "Solid Campaign." F5 yields a top 1-year Net Expected Value of 0.224 ATR/trade, supported by a 1.55 profit factor and 59.3% directional win rate.
+* **Signal Dynamics:** Internal structure leads through `MU_Vol_Compression` (blended IC -0.0918, Z=0.51), combined with cross-asset lead-lag pressures from peer dynamics (`Lead_WDC_vs_MU_5d`, Z=1.07; `Lead_WDC_PeerMom20d`, Z=0.84) and macro credit spreads (`Macro_Credit_HYG_IEF_20d`, Z=0.78).
+* **Arena Governance & Whipsaw:** Champion F5 dominates standings with a tournament score of 25.24, ahead of F1 (20.42) and F4 (6.04). It maintains strict whipsaw discipline, matching F1’s low churn of 15 flips/year and a 15.8-day average campaign duration while generating higher net EV.
+* **Structural Risk & Next Test:** F5’s negative 3-year Net EV (-0.011 ATR) highlights medium-term regime fragility. If 1-year edge compresses below 0.15 ATR, test candidate `F2_CrossAsset_RidgeML` (which holds a positive 3-year EV of 0.040 ATR) or un-mute deactivated drivers like `Lead_NVDA_AIMom20d` and `Lead_SOXX_Trend50d`.
 
 ## 2. Framework Governor — Daily Champion vs. Challenger Arena (Purged OOS)
 
 | Framework | Live Call (Day) | 1Y Net EV (ATR) | 3Y Net EV (ATR) | 1Y Profit Factor | 1Y Win% | Flips/Yr | Avg Solid Block | Score |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `F5_CreditPeer_GatedChandelier` **(CHAMPION)** | `DOWNTREND` (10d) | `+0.218` | `-0.015` | `1.54` | `59.1%` | `15` | `15.8d` | `24.6` |
-| `F1_Chandelier_Trend` | `DOWNTREND` (10d) | `+0.179` | `-0.043` | `1.45` | `56.7%` | `15` | `15.8d` | `19.7` |
-| `F4_Adaptive_MetaEnsemble` | `NEUTRAL` (91d) | `+0.036` | `-0.088` | `1.22` | `48.3%` | `14` | `16.8d` | `6.1` |
-| `F2_CrossAsset_RidgeML` | `UPTREND` (18d) | `-0.022` | `+0.042` | `1.06` | `46.5%` | `22` | `11.0d` | `4.0` |
-| `F3_VolRegime_Markov` | `DOWNTREND` (10d) | `-0.115` | `-0.125` | `0.92` | `48.1%` | `21` | `11.5d` | `-10.3` |
+| `F5_CreditPeer_GatedChandelier` **(CHAMPION)** | `DOWNTREND` (11d) | `+0.224` | `-0.011` | `1.55` | `59.3%` | `15` | `15.8d` | `25.2` |
+| `F1_Chandelier_Trend` | `DOWNTREND` (11d) | `+0.185` | `-0.039` | `1.47` | `57.0%` | `15` | `15.8d` | `20.4` |
+| `F4_Adaptive_MetaEnsemble` | `NEUTRAL` (92d) | `+0.036` | `-0.090` | `1.22` | `48.3%` | `14` | `16.8d` | `6.0` |
+| `F2_CrossAsset_RidgeML` | `UPTREND` (19d) | `-0.022` | `+0.040` | `1.06` | `46.5%` | `22` | `11.0d` | `3.9` |
+| `F3_VolRegime_Markov` | `DOWNTREND` (11d) | `-0.109` | `-0.125` | `0.93` | `48.4%` | `21` | `11.5d` | `-9.8` |
 
 ## 3. Signal Governor — Rolling Out-of-Sample Information Coefficient (IC)
 
 | Feature | Group | Status | Blended IC | Recent 2Y IC | Latest Z-Score |
 | :--- | :--- | :--- | ---: | ---: | ---: |
-| `MU_Vol_Compression` | MU Internal Structure | `ACTIVE_DRIVER` | `-0.0891` | `-0.1353` | `+0.08` |
-| `Macro_Credit_HYG_IEF_20d` | Cross-Asset Lead-Lag | `ACTIVE_DRIVER` | `+0.0838` | `+0.1686` | `+0.56` |
-| `Lead_MU_vs_SOXX_RS20d` | Cross-Asset Lead-Lag | `ACTIVE_DRIVER` | `+0.0511` | `+0.0749` | `+0.11` |
-| `Lead_WDC_PeerMom20d` | Cross-Asset Lead-Lag | `ACTIVE_DRIVER` | `+0.0485` | `+0.1045` | `+0.26` |
-| `Lead_WDC_vs_MU_5d` | Cross-Asset Lead-Lag | `ACTIVE_DRIVER` | `+0.0472` | `+0.0666` | `+1.08` |
-| `MU_VolAdj_Mom20d` | MU Internal Structure | `ACTIVE_DRIVER` | `+0.0455` | `+0.0924` | `-0.19` |
-| `Lead_SOXX_Mom20d` | Cross-Asset Lead-Lag | `ACTIVE_DRIVER` | `+0.0405` | `+0.0882` | `-0.33` |
-| `MU_OBV_Slope20d` | MU Internal Structure | `MUTED_DECAYED` | `+0.0332` | `+0.0667` | `-0.57` |
-| `Lead_NVDA_AIMom20d` | Cross-Asset Lead-Lag | `MUTED_DECAYED` | `-0.0300` | `-0.0226` | `-1.11` |
-| `Lead_SOXX_Trend50d` | Cross-Asset Lead-Lag | `MUTED_DECAYED` | `+0.0300` | `+0.0677` | `-0.63` |
-| `MU_Tactical_VWAP_Dist` | MU Internal Structure | `MUTED_DECAYED` | `+0.0250` | `+0.0562` | `+0.06` |
-| `MU_VolAdj_Mom60d` | MU Internal Structure | `MUTED_DECAYED` | `-0.0191` | `-0.0590` | `-1.28` |
-| `Macro_Rates_IEF_20d` | Cross-Asset Lead-Lag | `MUTED_DECAYED` | `-0.0154` | `-0.0465` | `-0.10` |
-| `MU_MACD_Hist_Z` | MU Internal Structure | `MUTED_DECAYED` | `+0.0128` | `+0.0750` | `+0.93` |
-| `MU_SMA50_Slope10d` | MU Internal Structure | `MUTED_DECAYED` | `-0.0103` | `-0.0522` | `-1.83` |
-| `MU_EMA21_vs_SMA50` | MU Internal Structure | `MUTED_DECAYED` | `+0.0050` | `-0.0064` | `-0.77` |
-| `MU_Donchian40_Pos` | MU Internal Structure | `MUTED_DECAYED` | `-0.0026` | `-0.0032` | `+0.02` |
+| `MU_Vol_Compression` | MU Internal Structure | `ACTIVE_DRIVER` | `-0.0918` | `-0.1398` | `+0.51` |
+| `Macro_Credit_HYG_IEF_20d` | Cross-Asset Lead-Lag | `ACTIVE_DRIVER` | `+0.0806` | `+0.1630` | `+0.78` |
+| `Lead_MU_vs_SOXX_RS20d` | Cross-Asset Lead-Lag | `ACTIVE_DRIVER` | `+0.0499` | `+0.0730` | `+0.18` |
+| `Lead_WDC_PeerMom20d` | Cross-Asset Lead-Lag | `ACTIVE_DRIVER` | `+0.0488` | `+0.1052` | `+0.84` |
+| `Lead_WDC_vs_MU_5d` | Cross-Asset Lead-Lag | `ACTIVE_DRIVER` | `+0.0477` | `+0.0671` | `+1.07` |
+| `MU_VolAdj_Mom20d` | MU Internal Structure | `ACTIVE_DRIVER` | `+0.0453` | `+0.0924` | `+0.29` |
+| `Lead_SOXX_Mom20d` | Cross-Asset Lead-Lag | `ACTIVE_DRIVER` | `+0.0408` | `+0.0890` | `+0.16` |
+| `MU_OBV_Slope20d` | MU Internal Structure | `MUTED_DECAYED` | `+0.0324` | `+0.0655` | `-0.47` |
+| `Lead_NVDA_AIMom20d` | Cross-Asset Lead-Lag | `MUTED_DECAYED` | `-0.0315` | `-0.0249` | `-0.59` |
+| `Lead_SOXX_Trend50d` | Cross-Asset Lead-Lag | `MUTED_DECAYED` | `+0.0295` | `+0.0671` | `-0.47` |
+| `MU_Tactical_VWAP_Dist` | MU Internal Structure | `MUTED_DECAYED` | `+0.0248` | `+0.0560` | `-0.01` |
+| `MU_VolAdj_Mom60d` | MU Internal Structure | `MUTED_DECAYED` | `-0.0200` | `-0.0604` | `-1.28` |
+| `MU_MACD_Hist_Z` | MU Internal Structure | `MUTED_DECAYED` | `+0.0133` | `+0.0760` | `+0.73` |
+| `Macro_Rates_IEF_20d` | Cross-Asset Lead-Lag | `MUTED_DECAYED` | `-0.0129` | `-0.0422` | `-0.10` |
+| `MU_SMA50_Slope10d` | MU Internal Structure | `MUTED_DECAYED` | `-0.0122` | `-0.0552` | `-1.80` |
+| `MU_Donchian40_Pos` | MU Internal Structure | `MUTED_DECAYED` | `-0.0030` | `-0.0036` | `+0.01` |
+| `MU_EMA21_vs_SMA50` | MU Internal Structure | `MUTED_DECAYED` | `+0.0028` | `-0.0100` | `-0.73` |
