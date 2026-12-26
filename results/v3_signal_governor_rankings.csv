@@ -1,18 +1,18 @@
 feature,source_group,ic_full,ic_recent_2y,blended_ic,governor_status,latest_z
-MU_Vol_Compression,MU Internal Structure,-0.0327,-0.1373,-0.0902,ACTIVE_DRIVER,0.59
-Macro_Credit_HYG_IEF_20d,Cross-Asset Lead-Lag,-0.0199,0.1637,0.0811,ACTIVE_DRIVER,1.31
-Lead_MU_vs_SOXX_RS20d,Cross-Asset Lead-Lag,0.022,0.0764,0.0519,ACTIVE_DRIVER,0.47
-Lead_WDC_PeerMom20d,Cross-Asset Lead-Lag,-0.0199,0.1081,0.0505,ACTIVE_DRIVER,0.82
-MU_VolAdj_Mom20d,MU Internal Structure,-0.012,0.0975,0.0482,ACTIVE_DRIVER,0.45
-Lead_WDC_vs_MU_5d,Cross-Asset Lead-Lag,0.0237,0.0618,0.0447,ACTIVE_DRIVER,0.85
-Lead_SOXX_Mom20d,Cross-Asset Lead-Lag,-0.0177,0.0937,0.0435,ACTIVE_DRIVER,0.14
-MU_OBV_Slope20d,MU Internal Structure,-0.0078,0.0703,0.0351,MUTED_DECAYED,-0.24
-Lead_SOXX_Trend50d,Cross-Asset Lead-Lag,-0.016,0.0725,0.0327,MUTED_DECAYED,-0.51
-Lead_NVDA_AIMom20d,Cross-Asset Lead-Lag,-0.0393,-0.0216,-0.0296,MUTED_DECAYED,-0.33
-MU_Tactical_VWAP_Dist,MU Internal Structure,-0.0133,0.0599,0.0269,MUTED_DECAYED,-0.23
-MU_VolAdj_Mom60d,MU Internal Structure,0.0296,-0.0557,-0.0173,MUTED_DECAYED,-1.29
-MU_MACD_Hist_Z,MU Internal Structure,-0.0633,0.0794,0.0152,MUTED_DECAYED,0.51
-Macro_Rates_IEF_20d,Cross-Asset Lead-Lag,0.0226,-0.0434,-0.0137,MUTED_DECAYED,-0.46
-MU_SMA50_Slope10d,MU Internal Structure,0.0409,-0.052,-0.0102,MUTED_DECAYED,-1.74
-MU_EMA21_vs_SMA50,MU Internal Structure,0.0188,-0.0062,0.0051,MUTED_DECAYED,-0.7
-MU_Donchian40_Pos,MU Internal Structure,-0.002,0.0012,-0.0002,MUTED_DECAYED,0.0
+MU_Vol_Compression,MU Internal Structure,-0.0331,-0.1419,-0.0929,ACTIVE_DRIVER,0.71
+Macro_Credit_HYG_IEF_20d,Cross-Asset Lead-Lag,-0.0203,0.158,0.0778,ACTIVE_DRIVER,0.81
+Lead_MU_vs_SOXX_RS20d,Cross-Asset Lead-Lag,0.0216,0.0741,0.0505,ACTIVE_DRIVER,0.26
+Lead_WDC_PeerMom20d,Cross-Asset Lead-Lag,-0.0202,0.1075,0.05,ACTIVE_DRIVER,0.52
+MU_VolAdj_Mom20d,MU Internal Structure,-0.0123,0.0972,0.0479,ACTIVE_DRIVER,0.16
+Lead_WDC_vs_MU_5d,Cross-Asset Lead-Lag,0.024,0.0614,0.0445,ACTIVE_DRIVER,0.6
+Lead_SOXX_Mom20d,Cross-Asset Lead-Lag,-0.018,0.0943,0.0437,ACTIVE_DRIVER,-0.07
+MU_OBV_Slope20d,MU Internal Structure,-0.0082,0.068,0.0337,MUTED_DECAYED,-0.4
+Lead_SOXX_Trend50d,Cross-Asset Lead-Lag,-0.0164,0.0717,0.0321,MUTED_DECAYED,-0.47
+Lead_NVDA_AIMom20d,Cross-Asset Lead-Lag,-0.0395,-0.0223,-0.03,MUTED_DECAYED,-0.38
+MU_Tactical_VWAP_Dist,MU Internal Structure,-0.0136,0.0598,0.0267,MUTED_DECAYED,-0.29
+MU_VolAdj_Mom60d,MU Internal Structure,0.0292,-0.0571,-0.0183,MUTED_DECAYED,-1.31
+MU_MACD_Hist_Z,MU Internal Structure,-0.0634,0.0812,0.0161,MUTED_DECAYED,0.35
+MU_SMA50_Slope10d,MU Internal Structure,0.0404,-0.0555,-0.0123,MUTED_DECAYED,-1.72
+Macro_Rates_IEF_20d,Cross-Asset Lead-Lag,0.0229,-0.0399,-0.0116,MUTED_DECAYED,-0.14
+MU_EMA21_vs_SMA50,MU Internal Structure,0.0184,-0.0087,0.0035,MUTED_DECAYED,-0.66
+MU_Donchian40_Pos,MU Internal Structure,-0.0023,0.0008,-0.0006,MUTED_DECAYED,0.18
