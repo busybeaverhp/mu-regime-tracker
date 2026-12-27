@@ -39,6 +39,11 @@ from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
+from pandas.tseries.holiday import (
+    AbstractHolidayCalendar, GoodFriday, Holiday, USLaborDay,
+    USMartinLutherKingJr, USMemorialDay, USPresidentsDay,
+    USThanksgivingDay, nearest_workday, sunday_to_monday,
+)
 from scipy.stats import spearmanr
 
 
@@ -72,6 +77,41 @@ POST_MORTEM_BUCKETS: List[str] = [
 # ---------------------------------------------------------------------------
 # 1. Multi-Asset Lead-Lag Data Ingestion (Tiingo Free API, CSV, or Demo)
 # ---------------------------------------------------------------------------
+
+class USEquityHolidays(AbstractHolidayCalendar):
+    """Full-day closures for the tracker's 2010 onward US equity history."""
+    # https://www.nyse.com/markets/hours-calendars
+    rules = [
+        # A Saturday New Year does not close the preceding Friday.
+        Holiday("New Year", month=1, day=1, observance=sunday_to_monday),
+        USMartinLutherKingJr, USPresidentsDay, GoodFriday, USMemorialDay,
+        Holiday("Juneteenth", month=6, day=19, start_date="2022-01-01",
+                observance=nearest_workday),
+        Holiday("Independence Day", month=7, day=4, observance=nearest_workday),
+        USLaborDay, USThanksgivingDay,
+        Holiday("Christmas", month=12, day=25, observance=nearest_workday),
+    ]
+
+
+# Add newly announced full-day closures here. Early closes are trading days.
+SPECIAL_CLOSURES = pd.to_datetime([
+    "2012-10-29", "2012-10-30",  # Hurricane Sandy
+    "2018-12-05", "2025-01-09",  # National days of mourning
+])
+
+
+def trading_sessions(raw: pd.DataFrame) -> pd.DataFrame:
+    days = raw.index.normalize()
+    if days.hasnans:
+        raise ValueError("Missing trading date")
+    if raw.empty:
+        raise ValueError("No dated prices")
+    holidays = USEquityHolidays().holidays(days.min(), days.max())
+    sessions = raw.loc[(days.day_of_week < 5) & ~days.isin(holidays.union(SPECIAL_CLOSURES))]
+    if sessions.empty:
+        raise ValueError("No US trading sessions in price data")
+    return sessions
+
 
 def fetch_tiingo_daily(
     ticker: str,
@@ -110,6 +150,8 @@ def fetch_tiingo_daily(
     raw["date"] = pd.to_datetime(raw["date"]).dt.tz_localize(None)
     raw = raw.sort_values("date").drop_duplicates(subset=["date"]).set_index("date")
 
+    raw = trading_sessions(raw)
+
     col_map = {
         "Open": "adjOpen" if "adjOpen" in raw.columns else "open",
         "High": "adjHigh" if "adjHigh" in raw.columns else "high",
@@ -136,7 +178,7 @@ def load_ohlcv_csv(csv_path: str) -> pd.DataFrame:
 
     raw[date_col] = pd.to_datetime(raw[date_col], errors="coerce").dt.tz_localize(None)
     raw = raw.dropna(subset=[date_col]).sort_values(date_col).drop_duplicates(subset=[date_col])
-    raw = raw.set_index(date_col)
+    raw = trading_sessions(raw.set_index(date_col))
 
     def pick(*names: str, required: bool = True) -> Optional[pd.Series]:
         for name in names:
