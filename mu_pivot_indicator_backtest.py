@@ -26,15 +26,20 @@ Implements the Three-Governor Self-Evolving Quantitative Architecture:
 from __future__ import annotations
 
 import argparse
+import csv
+import hashlib
 import json
 import os
+import subprocess
 import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
+from uuid import uuid4
 from typing import Dict, List, Optional, Tuple
 
 import numpy as np
@@ -1223,6 +1228,71 @@ def generate_daily_executive_report(
 # 7. Ledger Upsert (Google Tasks Compatible) & v3 Solid-Zone Scorecard Plot
 # ---------------------------------------------------------------------------
 
+def code_commit() -> str:
+    if os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("GITHUB_SHA"):
+        return os.environ["GITHUB_SHA"]
+    root = Path(__file__).resolve().parent
+    if not (root / ".git").exists():
+        return "unknown"
+    try:
+        # A modified script cannot be reproduced from the checkout's HEAD.
+        subprocess.run(["git", "diff", "--quiet", "HEAD", "--", Path(__file__).name],
+                       cwd=root, check=True, stderr=subprocess.DEVNULL)
+        return subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=root, text=True, stderr=subprocess.DEVNULL
+        ).strip()
+    except (OSError, subprocess.CalledProcessError):
+        return "unknown"
+
+
+def price_fingerprint(ticker: str, prices: pd.DataFrame, peers: Dict[str, pd.DataFrame]) -> str:
+    """Include symbols, dates and every normalized OHLCV input before alignment."""
+    digest = hashlib.sha256()
+    for symbol, frame in [(ticker, prices), *sorted(peers.items())]:
+        digest.update(symbol.encode() + b"\0")
+        digest.update(frame.to_csv(lineterminator="\n").encode())
+    return digest.hexdigest()
+
+
+def append_prediction_log(path: Path, state: dict, regimes_map: dict, conv_map: dict,
+                          ticker: str, source: str, prices: pd.DataFrame, peers: dict) -> None:
+    """Only the first GitHub batch per prediction date is official."""
+    github = os.environ.get("GITHUB_ACTIONS") == "true"
+    date = state["as_of_date"]
+    fields = ["run_id", "run_utc", "prediction_date", "close", "model", "call",
+              "conviction", "is_champion", "code_commit", "environment", "data_source",
+              "price_sha256", "is_official"]
+    run_id = uuid4().hex
+    timestamp = datetime.now(timezone.utc).isoformat()
+    commit = code_commit()
+    fingerprint = price_fingerprint(ticker, prices, peers)
+
+    with path.open("a+", newline="", encoding="utf-8") as log:
+        if os.name == "posix":
+            import fcntl
+            fcntl.flock(log, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        log.seek(0)
+        history = csv.DictReader(log)
+        empty = history.fieldnames is None
+        if not empty and history.fieldnames != fields:
+            raise ValueError(f"Unexpected prediction log header in {path}")
+        official = github and not any(
+            row["prediction_date"] == date and row["environment"] == "github"
+            for row in history
+        )
+        rows = [
+            [run_id, timestamp, date, state["close"], name, states[-1],
+             float(conv_map[name][-1]), name == state["champion_framework"], commit,
+             "github" if github else "local", source, fingerprint, official]
+            for name, states in regimes_map.items()
+        ]
+        log.seek(0, os.SEEK_END)
+        writer = csv.writer(log, lineterminator="\n")
+        if empty:
+            writer.writerow(fields)
+        writer.writerows(rows)
+
+
 def update_prediction_ledger(
     ledger_path: Path,
     regime_state: Dict[str, object],
@@ -1608,6 +1678,9 @@ def main() -> int:
         )
         print("[EXPORT] Rendered mu_pivot_backtest_chart.png and v3 solid-zone mu_prediction_scorecard.png")
 
+    source = "demo" if args.demo else "csv" if args.csv else "tiingo"
+    append_prediction_log(out_dir / "model_prediction_log.csv", regime_state,
+                          regimes_map, conv_map, args.ticker, source, mu_df, peers_data)
     return 0
 
 
