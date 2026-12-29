@@ -37,7 +37,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+from zoneinfo import ZoneInfo
 from pathlib import Path
 from uuid import uuid4
 from typing import Dict, List, Optional, Tuple
@@ -166,7 +167,79 @@ def fetch_tiingo_daily(
     }
     df = pd.DataFrame({k: pd.to_numeric(raw[v], errors="coerce") for k, v in col_map.items()})
     df.index.name = "Date"
-    return df.dropna(subset=["Open", "High", "Low", "Close"]).copy()
+    return df
+
+
+def required_session(now: datetime) -> date:
+    """Most recent US equity session closed for at least one hour."""
+    local = now.astimezone(ZoneInfo("America/New_York"))
+    days = pd.date_range(end=local.date(), periods=14)
+    sessions = trading_sessions(pd.DataFrame({"day": days}, index=days))
+    today = local.date()
+    # July 3 and Christmas Eve only qualify when the exchange is open.
+    after_thanksgiving = today.month == 11 and today.weekday() == 4 and 23 <= today.day <= 29
+    early = after_thanksgiving or (today.month, today.day) in {(7, 3), (12, 24)}
+    if sessions.index[-1].date() == today and local.hour < (14 if early else 17):
+        return sessions.index[-2].date()
+    return sessions.index[-1].date()
+
+
+def download_prices(ticker: str, api_key: str, start: str, end: Optional[str]) -> pd.DataFrame:
+    for attempt in range(4):
+        try:
+            frame = fetch_tiingo_daily(ticker, api_key, start, end)
+            if frame is None or frame.empty:
+                raise ValueError("missing prices")
+            return frame
+        except Exception as exc:
+            if attempt == 3:
+                raise ValueError(f"{ticker}: download failed after 4 attempts ({exc})") from exc
+            print(f"[WARN] {ticker}: download failed, retry {attempt + 1}/3", file=sys.stderr)
+            time.sleep(2 ** attempt)
+
+
+def validate_prices(ticker: str, frame: pd.DataFrame) -> None:
+    prices = frame[["Open", "High", "Low", "Close"]]
+    low, high = prices["Low"], prices["High"]
+    for invalid, reason in [
+        (~np.isfinite(prices).all(axis=1), "prices must be finite"),
+        ((prices <= 0).any(axis=1), "prices must be positive"),
+        (~prices["Open"].between(low, high) | ~prices["Close"].between(low, high),
+         "invalid high/low range"),
+    ]:
+        if invalid.any():
+            raise ValueError(f"{ticker} {prices.index[invalid][0].date()}: {reason}")
+
+
+def live_prices(args: argparse.Namespace) -> Dict[str, pd.DataFrame]:
+    primary = args.ticker.upper()
+    symbols = [primary, *(p.strip().upper() for p in args.peers.split(",") if p.strip())]
+    if args.benchmark:
+        symbols.append(args.benchmark.upper())
+    missing = {"MU", *DEFAULT_PEERS}.difference(symbols)
+    if missing:
+        raise ValueError(f"Missing required tickers: {', '.join(sorted(missing))}")
+
+    feeds = {}
+    for symbol in dict.fromkeys(symbols):
+        print(f"[INFO] Fetching ${symbol} from Tiingo...")
+        frame = download_prices(symbol, args.tiingo_key, args.start, args.end)
+        validate_prices(symbol, frame)
+        feeds[symbol] = frame
+
+    latest = feeds["MU"].index[-1].date()
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        now = datetime.now(timezone.utc)
+        minimum = required_session(now)
+        if latest < minimum:
+            raise ValueError(f"MU: stale date {latest}, need at least {minimum}")
+        if latest > now.astimezone(ZoneInfo("America/New_York")).date():
+            raise ValueError(f"MU: future date {latest}")
+    for symbol, frame in feeds.items():
+        day = frame.index[-1].date()
+        if day != latest:
+            raise ValueError(f"{symbol}: latest date {day} differs from MU {latest}")
+    return feeds
 
 
 def load_ohlcv_csv(csv_path: str) -> pd.DataFrame:
@@ -1552,20 +1625,13 @@ def main() -> int:
         if args.benchmark_csv:
             peers_data["SOXX"] = load_ohlcv_csv(args.benchmark_csv)
     elif args.tiingo_key:
-        print(f"[INFO] Fetching ${args.ticker} daily adjusted OHLCV from Tiingo since {args.start}...")
-        mu_df = fetch_tiingo_daily(args.ticker, args.tiingo_key, args.start, args.end)
+        try:
+            peers_data = live_prices(args)
+        except ValueError as exc:
+            print(f"[ERROR] {exc}", file=sys.stderr)
+            return 1
+        mu_df = peers_data.pop(args.ticker.upper())
         source_label = f"Tiingo Multi-Asset ({args.ticker})"
-        peer_list = [p.strip().upper() for p in args.peers.split(",") if p.strip()]
-        if args.benchmark and args.benchmark.upper() not in peer_list:
-            peer_list.insert(0, args.benchmark.upper())
-        for sym in peer_list:
-            if sym == args.ticker.upper():
-                continue
-            try:
-                print(f"[INFO] Fetching lead-lag feed ${sym} from Tiingo...")
-                peers_data[sym] = fetch_tiingo_daily(sym, args.tiingo_key, args.start, args.end)
-            except Exception as exc:
-                print(f"[WARN] Skipping optional peer {sym} ({exc})")
     else:
         print("[ERROR] Provide --tiingo-key (or TIINGO_API_KEY), --csv, or --demo.", file=sys.stderr)
         return 1
