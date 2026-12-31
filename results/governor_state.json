@@ -1,47 +1,47 @@
 {
-  "as_of_date": "2026-12-29",
+  "as_of_date": "2026-12-30",
   "champion_framework": "F5_CreditPeer_GatedChandelier",
   "governor_action": "PROMOTED_OR_CONFIRMED:F5_CreditPeer_GatedChandelier",
   "live_regime": "DOWNTREND",
-  "campaign_day": 14,
+  "campaign_day": 15,
   "active_feature_count": 7,
   "muted_feature_count": 10,
   "arena_standings": [
     {
       "framework": "F5_CreditPeer_GatedChandelier",
-      "net_ev_1y_atr": 0.201,
-      "net_ev_3y_atr": -0.013,
-      "profit_factor_1y": 1.48,
-      "directional_win_1y_pct": 58.4,
+      "net_ev_1y_atr": 0.193,
+      "net_ev_3y_atr": -0.014,
+      "profit_factor_1y": 1.46,
+      "directional_win_1y_pct": 58.1,
       "flips_1y": 15,
       "avg_campaign_days_1y": 15.8,
-      "tournament_score": 22.65,
+      "tournament_score": 21.81,
       "current_call": "DOWNTREND",
-      "current_campaign_day": 14
+      "current_campaign_day": 15
     },
     {
       "framework": "F1_Chandelier_Trend",
-      "net_ev_1y_atr": 0.161,
-      "net_ev_3y_atr": -0.041,
-      "profit_factor_1y": 1.4,
-      "directional_win_1y_pct": 56.0,
+      "net_ev_1y_atr": 0.153,
+      "net_ev_3y_atr": -0.042,
+      "profit_factor_1y": 1.38,
+      "directional_win_1y_pct": 55.7,
       "flips_1y": 15,
       "avg_campaign_days_1y": 15.8,
-      "tournament_score": 17.9,
+      "tournament_score": 17.08,
       "current_call": "DOWNTREND",
-      "current_campaign_day": 14
+      "current_campaign_day": 15
     },
     {
       "framework": "F4_Adaptive_MetaEnsemble",
-      "net_ev_1y_atr": 0.039,
-      "net_ev_3y_atr": -0.096,
-      "profit_factor_1y": 1.22,
-      "directional_win_1y_pct": 48.3,
+      "net_ev_1y_atr": 0.031,
+      "net_ev_3y_atr": -0.098,
+      "profit_factor_1y": 1.2,
+      "directional_win_1y_pct": 47.8,
       "flips_1y": 13,
       "avg_campaign_days_1y": 18.0,
-      "tournament_score": 6.28,
+      "tournament_score": 5.39,
       "current_call": "NEUTRAL",
-      "current_campaign_day": 95
+      "current_campaign_day": 96
     },
     {
       "framework": "F2_CrossAsset_RidgeML",
@@ -51,21 +51,21 @@
       "directional_win_1y_pct": 46.2,
       "flips_1y": 22,
       "avg_campaign_days_1y": 11.0,
-      "tournament_score": 3.09,
-      "current_call": "UPTREND",
-      "current_campaign_day": 22
+      "tournament_score": 3.12,
+      "current_call": "NEUTRAL",
+      "current_campaign_day": 1
     },
     {
       "framework": "F3_VolRegime_Markov",
-      "net_ev_1y_atr": -0.133,
-      "net_ev_3y_atr": -0.134,
-      "profit_factor_1y": 0.9,
-      "directional_win_1y_pct": 47.6,
+      "net_ev_1y_atr": -0.141,
+      "net_ev_3y_atr": -0.137,
+      "profit_factor_1y": 0.88,
+      "directional_win_1y_pct": 47.4,
       "flips_1y": 21,
       "avg_campaign_days_1y": 11.5,
-      "tournament_score": -12.05,
+      "tournament_score": -12.79,
       "current_call": "DOWNTREND",
-      "current_campaign_day": 14
+      "current_campaign_day": 15
     }
   ]
 }
