@@ -1,6 +1,6 @@
 framework,net_ev_1y_atr,net_ev_3y_atr,profit_factor_1y,directional_win_1y_pct,flips_1y,avg_campaign_days_1y,tournament_score,current_call,current_campaign_day
-F5_CreditPeer_GatedChandelier,0.193,-0.014,1.46,58.1,15,15.8,21.81,DOWNTREND,15
-F1_Chandelier_Trend,0.153,-0.042,1.38,55.7,15,15.8,17.08,DOWNTREND,15
-F4_Adaptive_MetaEnsemble,0.031,-0.098,1.2,47.8,13,18.0,5.39,NEUTRAL,96
-F2_CrossAsset_RidgeML,-0.03,0.036,1.05,46.2,22,11.0,3.12,NEUTRAL,1
-F3_VolRegime_Markov,-0.141,-0.137,0.88,47.4,21,11.5,-12.79,DOWNTREND,15
+F5_CreditPeer_GatedChandelier,0.185,-0.014,1.44,57.8,15,15.8,20.98,DOWNTREND,16
+F1_Chandelier_Trend,0.145,-0.043,1.36,55.4,15,15.8,16.27,DOWNTREND,16
+F4_Adaptive_MetaEnsemble,0.023,-0.1,1.17,47.4,13,18.0,4.5,NEUTRAL,97
+F2_CrossAsset_RidgeML,-0.03,0.037,1.05,46.2,22,11.0,3.15,NEUTRAL,2
+F3_VolRegime_Markov,-0.149,-0.139,0.87,47.1,21,11.5,-13.48,DOWNTREND,16
